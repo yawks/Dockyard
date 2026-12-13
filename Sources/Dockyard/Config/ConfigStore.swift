@@ -68,6 +68,9 @@ struct DockConfig: Codable, Equatable {
     var keepWindowsAboveBar = true
     var showRunningApps = true
     var hideSystemDock = false
+    /// Show Dockyard's icon in the menu bar. Without it, Settings is in the bar's right-click
+    /// menu, or opens when you open Dockyard again (from Applications or Spotlight).
+    var showMenuBarIcon = true
 
     var weatherCity = ""
     var weatherLat: Double?

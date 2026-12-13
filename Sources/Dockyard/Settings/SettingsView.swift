@@ -108,6 +108,12 @@ private struct GeneralSettings: View {
                 Text("Replace the macOS Dock")
             }
 
+            Section("Menu bar") {
+                Toggle("Show Dockyard in the menu bar", isOn: $store.config.showMenuBarIcon)
+                Text("When hidden, open Settings by right-clicking the bar, or by opening Dockyard again from Applications or Spotlight.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Startup") {
                 Toggle("Open Dockyard at login", isOn: Binding(
                     get: { launchAtLogin },

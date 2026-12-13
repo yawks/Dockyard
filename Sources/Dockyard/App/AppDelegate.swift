@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -6,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dock: DockController!
     private var statusItem: NSStatusItem!
     private var signalSources: [DispatchSourceSignal] = []
+    private var menuBarIconWatch: AnyCancellable?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // `printf %s TOKEN | Dockyard --import-ticktick-token` saves a TickTick API token to
@@ -185,6 +187,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(item("Quit Dockyard", #selector(quit), "q"))
         statusItem.menu = menu
+        // Settings → General can hide the icon; it follows the setting while Dockyard runs.
+        menuBarIconWatch = ConfigStore.shared.$config
+            .map(\.showMenuBarIcon)
+            .removeDuplicates()
+            .sink { [weak self] show in self?.statusItem.isVisible = show }
+    }
+
+    /// Opening Dockyard again while it runs (from Applications, Spotlight or Launchpad)
+    /// opens Settings: the way back when the menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindowController.shared.show()
+        return false
     }
 
     private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
