@@ -64,6 +64,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sem.wait()
             exit(0)
         }
+        // `Dockyard --opentodo-check` prints the HTTP status and counts of the OpenTodo task
+        // and habit calls, and the server's error if any (never the token or task contents).
+        if CommandLine.arguments.contains("--opentodo-check") {
+            print("service:", ConfigStore.shared.config.taskService.rawValue, "server:", OpenTodo.baseURL ?? "none",
+                  "token:", Keychain.get(.opentodo).map { "saved, starts with \($0.prefix(3))" } ?? "none")
+            guard let tasksReq = OpenTodo.request("GET", "/tasks"),
+                  let habitsReq = OpenTodo.request("GET", "/habits?timezone=" + (OpenTodo.timeZone.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")) else {
+                print("no server address or no token"); exit(0)
+            }
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                func errorText(_ d: Data) -> String {
+                    let e = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? [String: Any]
+                    return e.map { "error: \($0["code"] ?? "") \($0["message"] ?? "")" } ?? ""
+                }
+                do {
+                    let (d, r) = try await URLSession.shared.data(for: tasksReq)
+                    let json = try? JSONSerialization.jsonObject(with: d)
+                    let raw = ((json as? [String: Any])?["tasks"] as? [Any])?.count ?? -1
+                    let shown = OpenTodoTaskList.parse(json ?? [String: Any](), now: Date())
+                    print("/tasks", (r as? HTTPURLResponse)?.statusCode ?? 0, "tasks:", raw, "shown:", shown.count,
+                          "undated:", shown.filter { $0.due == nil }.count, "overdue:", shown.filter(\.overdue).count, errorText(d))
+                } catch { print("/tasks failed:", error.localizedDescription) }
+                do {
+                    let (d, r) = try await URLSession.shared.data(for: habitsReq)
+                    let count = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["habits"] as? [Any])?.count ?? -1
+                    print("/habits", (r as? HTTPURLResponse)?.statusCode ?? 0, "habits:", count, errorText(d))
+                } catch { print("/habits failed:", error.localizedDescription) }
+                sem.signal()
+            }
+            sem.wait()
+            exit(0)
+        }
         if CommandLine.arguments.contains("--import-ticktick-token") {
             let token = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
             Keychain.set(token, for: .ticktick)

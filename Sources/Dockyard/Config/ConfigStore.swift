@@ -11,7 +11,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .weather: "Weather"
         case .folder: "App Folder"
-        case .habits: "TickTick Habits"
+        case .habits: "Tasks & Habits"
         case .nowplaying: "Now Playing"
         case .github: "GitHub"
         case .reminders: "Reminders"
@@ -77,6 +77,12 @@ struct DockConfig: Codable, Equatable {
     /// Public contribution graph to show when no GitHub token is saved.
     var githubUser = ""
     var tickTickClientID = ""
+    /// Where the Tasks & Habits card reads from: TickTick or an OpenTodo server.
+    var taskService: TaskService = .ticktick
+    /// The OpenTodo server address, e.g. "https://todo.example.com".
+    var openTodoURL = ""
+    /// OpenTodo projects whose tasks the card shows ("inbox" for the Inbox); empty shows them all.
+    var openTodoProjects: [String] = []
     /// Bundle IDs in the app folder card (the first four show on the card).
     var folderApps = ["com.apple.finder", "com.apple.Music", "com.apple.Photos", "com.apple.mail",
                       "com.apple.FaceTime", "com.apple.Maps", "com.apple.AddressBook", "com.apple.TV"]
@@ -109,6 +115,15 @@ struct DockConfig: Codable, Equatable {
         else { return defaults }
 
         for (k, v) in saved { base[k] = v }
+        // A build that briefly offered "tududi" for this server (which runs OpenTodo) saved
+        // that value and `tududiURL`: read them as OpenTodo rather than failing to decode.
+        if let service = base["taskService"] as? String, TaskService(rawValue: service) == nil {
+            base["taskService"] = TaskService.opentodo.rawValue
+        }
+        if (base["openTodoURL"] as? String ?? "").isEmpty, let other = saved["tududiURL"] as? String {
+            base["openTodoURL"] = other
+        }
+        base["tududiURL"] = nil
         if var widgets = base["widgets"] as? [[String: Any]] {
             // Configs from before the card bar list other widgets: start over with the new set.
             if !widgets.contains(where: { $0["kind"] as? String == WidgetKind.nowplaying.rawValue }) {

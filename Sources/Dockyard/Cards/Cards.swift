@@ -326,7 +326,18 @@ struct HabitsCard: View {
 
     var body: some View {
         if let e = model.error, model.habits.isEmpty {
-            NoticeCard(symbol: "square.grid.3x3.square", text: e == "Connect TickTick" ? "TickTick" : e, h: h)
+            NoticeCard(symbol: "square.grid.3x3.square", text: e.hasPrefix("Connect ") ? String(e.dropFirst(8)) : e, h: h)
+        } else if model.habits.isEmpty, !tasks.doneDays.isEmpty {
+            // No habits: tasks left to do, and a grid of the tasks completed each day.
+            let overdue = tasks.items.filter(\.overdue).count
+            GraphCard(value: "\(tasks.items.count)", label: tasks.items.count == 1 ? "task left" : "tasks left",
+                      days: tasks.doneDays, h: h) {
+                if overdue > 0 {
+                    Label("\(overdue)", systemImage: "exclamationmark.circle").foregroundStyle(Color.red)
+                } else if tasks.doneToday > 0 {
+                    Label("\(tasks.doneToday)", systemImage: "checkmark").foregroundStyle(CardStyle.green)
+                }
+            }
         } else {
             GraphCard(value: "\(model.doneCount)/\(model.habits.count)", label: "today", days: model.days, h: h) {
                 // Tasks left today (red when some are overdue) take the streak's place: both don't fit.

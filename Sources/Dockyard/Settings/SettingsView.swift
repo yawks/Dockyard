@@ -246,11 +246,40 @@ private struct AccountsSettings: View {
     @ObservedObject private var store = ConfigStore.shared
     @ObservedObject private var tick = TickTickAuth.shared
     @ObservedObject private var gh = Cards.shared.github
+    @ObservedObject private var tasks = Cards.shared.tasks
+    @ObservedObject private var habits = Cards.shared.habits
     @State private var hasGitHubToken = Keychain.get(.github) != nil
     @State private var githubToken = ""
     @State private var githubMessage: String?
     @State private var tickSecret = Keychain.get(.tickTickSecret) ?? ""
     @State private var tickToken = ""
+    @State private var openTodoToken = ""
+    @State private var hasOpenTodoToken = Keychain.get(.opentodo) != nil
+
+    private var projectSummary: String {
+        let chosen = store.config.openTodoProjects
+        if chosen.isEmpty { return "all" }
+        let names = chosen.map { id in id == "inbox" ? "Inbox" : tasks.projects.first { $0.id == id }?.name ?? "…" }
+        return names.count <= 2 ? names.joined(separator: ", ") : "\(names.count) projects"
+    }
+
+    /// A tick box for one project; ticking the last one off shows every project again.
+    private func projectToggle(_ id: String, _ name: String, depth: Int) -> some View {
+        Toggle(name, isOn: Binding(
+            get: { store.config.openTodoProjects.contains(id) },
+            set: { on in
+                var list = store.config.openTodoProjects.filter { $0 != id }
+                if on { list.append(id) }
+                store.config.openTodoProjects = list
+                refreshOpenTodo()
+            }))
+        .padding(.leading, CGFloat(depth) * 16)
+    }
+
+    private func refreshOpenTodo() {
+        guard store.config.taskService == .opentodo else { return }
+        DispatchQueue.main.async { Cards.shared.habits.refresh(); Cards.shared.tasks.refresh() }
+    }
 
     var body: some View {
         Form {
@@ -298,6 +327,61 @@ private struct AccountsSettings: View {
                 }
                 if let githubMessage { Text(githubMessage).font(.caption).foregroundStyle(.secondary) }
                 Text("Optional: adds private contributions and unread notifications. Needs the notifications and read:user scopes. Stored in your Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("Tasks & Habits card") {
+                Picker("Read tasks and habits from", selection: $store.config.taskService) {
+                    ForEach(TaskService.allCases) { Text($0.name).tag($0) }
+                }
+                .onChange(of: store.config.taskService) { _, _ in
+                    DispatchQueue.main.async { Cards.shared.habits.refresh(); Cards.shared.tasks.refresh() }
+                }
+            }
+
+            Section("OpenTodo") {
+                TextField("Server address", text: $store.config.openTodoURL, prompt: Text("https://todo.example.com"))
+                    .onSubmit { refreshOpenTodo() }
+                if hasOpenTodoToken {
+                    LabeledContent("Status") {
+                        HStack {
+                            Text(tasks.problem ?? habits.error ?? "Token saved")
+                                .foregroundStyle(tasks.problem == nil && habits.error == nil ? Color.secondary : Color.orange)
+                            Spacer()
+                            Button("Remove") {
+                                Keychain.set(nil, for: .opentodo)
+                                hasOpenTodoToken = false
+                                refreshOpenTodo()
+                            }
+                        }
+                    }
+                }
+                HStack {
+                    SecureField(hasOpenTodoToken ? "Replace token" : "API token", text: $openTodoToken, prompt: Text("ot_…"))
+                    Button("Save") {
+                        Keychain.set(openTodoToken, for: .opentodo)
+                        openTodoToken = ""
+                        hasOpenTodoToken = Keychain.get(.opentodo) != nil
+                        refreshOpenTodo()
+                    }
+                    .disabled(openTodoToken.isEmpty)
+                }
+                if hasOpenTodoToken {
+                    DisclosureGroup("Projects shown: \(projectSummary)") {
+                        Toggle("All projects", isOn: Binding(
+                            get: { store.config.openTodoProjects.isEmpty },
+                            set: { if $0 { store.config.openTodoProjects = []; refreshOpenTodo() } }))
+                        projectToggle("inbox", "Inbox", depth: 0)
+                        ForEach(tasks.projects) { p in projectToggle(p.id, p.name, depth: p.depth) }
+                        if tasks.projects.isEmpty {
+                            Text("Loading projects…").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("The card shows the tasks of the ticked projects (sub-projects are ticked one by one). New tasks go to the Inbox, or to the first ticked project when the Inbox isn't ticked.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .onAppear { tasks.refreshProjects() }
+                }
+                Text("One token is enough. In OpenTodo, open Settings → Integrations → API tokens and create one with the full scope (a read-only token can't complete or add tasks). Paste the secret shown once at creation. Stored in your Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

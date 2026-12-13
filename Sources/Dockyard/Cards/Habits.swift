@@ -30,6 +30,10 @@ final class Habits: ObservableObject {
     private var lastFetch = Date.distantPast
     private var failures = 0
     private let base = "https://api.ticktick.com/open/v1"
+    /// The service the habits were read from, so switching services starts afresh.
+    private var service: TaskService = .ticktick
+    /// OpenTodo amount habits ("8 glasses"): checked in with an amount rather than done.
+    private var amountHabits: Set<String> = []
 
     var doneCount: Int { habits.filter(\.done).count }
 
@@ -55,6 +59,11 @@ final class Habits: ObservableObject {
     func refresh() {
         guard !Demo.isOn else { return }
         lastFetch = Date()
+        if service != ConfigStore.shared.config.taskService {
+            service = ConfigStore.shared.config.taskService
+            habits = []; history = [:]; error = nil; failures = 0; rebuildGraph()
+        }
+        if OpenTodo.isOn { refreshOpenTodo(); return }
         guard let token = Keychain.get(.ticktick) else { error = "Connect TickTick"; habits = []; return }
         Task {
             do {
@@ -120,28 +129,41 @@ final class Habits: ObservableObject {
     /// Check in (or undo) a habit for a day, today by default. The square changes at once;
     /// if TickTick refuses, it goes back and the error shows for a few seconds.
     func toggle(_ habit: Habit, on date: Date = Date()) {
-        guard let token = Keychain.get(.ticktick) else { error = "Connect TickTick"; return }
         let stamp = Self.stamp(date)
         let key = "\(habit.id)@\(stamp)"
         guard !pending.contains(key), date <= Date() else { return }
         let old = value(habit, on: date)
         let newValue = old >= habit.goal ? 0 : habit.goal
-        set(habit.id, stamp, newValue)
-        pending.insert(key)
-        Task {
+        let request: URLRequest
+        if OpenTodo.isOn {
+            // OpenTodo logs a day as done or clears it; an amount habit gets its day's total.
+            var body: [String: Any] = ["date": OpenTodo.day(date), "timezone": OpenTodo.timeZone]
+            if amountHabits.contains(habit.id) { body["set_amount"] = newValue }
+            else { body["state"] = newValue > 0 ? "done" : "clear" }
+            guard let r = OpenTodo.request("POST", "/habits/\(habit.id)/log", body: body) else { error = "Connect OpenTodo"; return }
+            request = r
+        } else {
+            guard let token = Keychain.get(.ticktick) else { error = "Connect TickTick"; return }
             var req = URLRequest(url: URL(string: base + "/habit/\(habit.id)/checkin")!)
             req.httpMethod = "POST"
             req.timeoutInterval = 15
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: ["stamp": stamp, "value": newValue, "goal": habit.goal])
+            request = req
+        }
+        let name = OpenTodo.serviceName
+        set(habit.id, stamp, newValue)
+        pending.insert(key)
+        Task {
+            let req = request
             let status = ((try? await URLSession.shared.data(for: req))?.1 as? HTTPURLResponse)?.statusCode ?? 0
             pending.remove(key)
             if (200..<300).contains(status) {
                 lastFetch = Date().addingTimeInterval(-5 * 60 + 20)   // re-read soon, not on every click
             } else {
                 set(habit.id, stamp, old)
-                flash(status == 0 ? "TickTick offline: not saved" : "TickTick refused the check-in (\(status))")
+                flash(status == 0 ? "\(name) offline: not saved" : "\(name) refused the check-in (\(status))")
             }
         }
     }
@@ -162,6 +184,72 @@ final class Habits: ObservableObject {
             if stamp == Self.todayStamp, let i = habits.firstIndex(where: { $0.id == id }) { habits[i].value = v }
             rebuildGraph()
         }
+    }
+
+    // MARK: OpenTodo
+
+    /// OpenTodo habits and a year of their days. A habit is a repeating task there; each
+    /// day is done, tiny (counts as done), partial (an amount below the goal), skipped,
+    /// missed, rest, pending or upcoming. A server without the habits API (404) just shows
+    /// no habits, so the tasks still show.
+    private func refreshOpenTodo() {
+        guard OpenTodo.isConfigured else { error = "Connect OpenTodo"; habits = []; return }
+        let tz = OpenTodo.timeZone.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let from = OpenTodo.day(Self.lastDays(Self.weeks * 7).first!), to = OpenTodo.day(Date())
+        Task {
+            do {
+                let first: Any
+                do { first = try await openTodoGet("/habits?timezone=\(tz)") }
+                catch let e as NSError where e.domain == "OpenTodo" && e.code == 404 { first = ["habits": []] }
+                let list = (first as? [String: Any])?["habits"] as? [[String: Any]] ?? []
+                var habits: [Habit] = []
+                var history: [String: [Int: Double]] = [:]
+                var amounts: Set<String> = []
+                for (i, h) in list.enumerated() {
+                    guard let id = h["id"] as? String else { continue }
+                    let text = h["untrusted_text"] as? [String: Any] ?? [:]
+                    let goalAmount = (h["amount"] as? NSNumber)?.doubleValue ?? 0
+                    if goalAmount > 0 { amounts.insert(id) }
+                    let goal = goalAmount > 0 ? goalAmount : 1
+                    let title = (text["title"] as? String) ?? ""
+                    habits.append(Habit(id: id, name: title.isEmpty ? "Untitled" : title, color: OpenTodoHabitColors.color(i),
+                                        goal: goal, unit: text["unit"] as? String ?? "", value: 0))
+                    let detail = try await openTodoGet("/habits/\(id)?from=\(from)&to=\(to)&timezone=\(tz)") as? [String: Any]
+                    for d in detail?["days"] as? [[String: Any]] ?? [] {
+                        guard let date = d["date"] as? String, let stamp = Int(date.replacingOccurrences(of: "-", with: "")) else { continue }
+                        let amount = (d["amount"] as? NSNumber)?.doubleValue ?? 0
+                        switch d["state"] as? String {
+                        case "done", "tiny": history[id, default: [:]][stamp] = max(goal, amount)
+                        case "partial": history[id, default: [:]][stamp] = amount
+                        default: break
+                        }
+                    }
+                }
+                guard OpenTodo.isOn else { return }   // switched back while waiting
+                let today = Self.todayStamp
+                for i in habits.indices { habits[i].value = history[habits[i].id]?[today] ?? 0 }
+                failures = 0
+                amountHabits = amounts
+                self.habits = habits
+                self.history = history
+                rebuildGraph()
+                error = nil
+            } catch {
+                failures += 1
+                let code = (error as NSError).domain == "OpenTodo" ? (error as NSError).code : 0
+                // A refusal (bad token, wrong address) shows at once; no answer only after a few tries.
+                if code != 0 || (self.habits.isEmpty && failures >= 3) { self.error = OpenTodo.problem(code) }
+                lastFetch = Date().addingTimeInterval(-5 * 60 + min(30, 4 * Double(failures)))
+            }
+        }
+    }
+
+    private func openTodoGet(_ path: String) async throws -> Any {
+        guard let req = OpenTodo.request("GET", path) else { throw URLError(.userAuthenticationRequired) }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw NSError(domain: "OpenTodo", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"]) }
+        return try JSONSerialization.jsonObject(with: data)
     }
 
     private func get(_ path: String, _ token: String) async throws -> Any {
@@ -232,15 +320,30 @@ struct HabitsDetail: View {
     @ObservedObject var h: Habits
     @ObservedObject var tasks: TickTickTasks
     var body: some View {
-        DetailCard(title: "TickTick", action: ("Open TickTick", { Apps.open("com.TickTick.task.mac") })) {
+        DetailCard(title: OpenTodo.serviceName, action: ("Open \(OpenTodo.serviceName)", {
+            if OpenTodo.isOn, let url = OpenTodo.baseURL { Links.open(url) } else { Apps.open("com.TickTick.task.mac") }
+        })) {
+            if let p = tasks.problem, OpenTodo.isOn {
+                Text(p).font(.system(size: 12)).foregroundStyle(.orange)
+            }
             if h.error == nil, tasks.loaded {
                 TaskList(tasks: tasks)
                 Divider().opacity(0.5)
-                Text("Habits").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Text(h.habits.isEmpty && !tasks.doneDays.isEmpty ? "Completed" : "Habits")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
             }
             if let e = h.error {
-                Text(e == "Connect TickTick" ? "Connect TickTick in Dockyard Settings → Accounts to see your habits." : e)
+                Text(e.hasPrefix("Connect ") ? "\(e) in Dockyard Settings → Accounts to see your habits." : e)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
+            } else if h.habits.isEmpty, !tasks.doneDays.isEmpty {
+                // No habits: what got done, like the habits' graph.
+                let days = tasks.doneDays
+                HStack(spacing: 18) {
+                    stat("\(tasks.doneToday)", "done today")
+                    stat("\(days.suffix(7).reduce(0) { $0 + $1.count })", "last 7 days")
+                    stat("\(Self.streak(days))", Self.streak(days) == 1 ? "day streak" : "days streak")
+                }
+                ContributionGraph(days: days, key: "graphYear.tasks")
             } else if h.habits.isEmpty {
                 Text("No active habits.").font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
@@ -261,6 +364,15 @@ struct HabitsDetail: View {
         }
     }
 
+    /// Days in a row (up to today, or yesterday while today is still empty) with something done.
+    private static func streak(_ days: [GitHub.Day]) -> Int {
+        var run = 0
+        for (i, d) in days.reversed().enumerated() {
+            if d.count > 0 { run += 1 } else if i > 0 { break }
+        }
+        return run
+    }
+
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value).font(.system(size: 18, weight: .bold, design: .rounded))
@@ -273,6 +385,10 @@ struct HabitsDetail: View {
 private struct TaskList: View {
     @ObservedObject var tasks: TickTickTasks
     private let shown = 6
+    /// The task open in the editor, if any.
+    @State private var open: String?
+    /// "+N more" was clicked: every task shows.
+    @State private var showAll = false
 
     var body: some View {
         let items = tasks.items
@@ -281,12 +397,30 @@ private struct TaskList: View {
             Label("All done", systemImage: "checkmark.circle.fill")
                 .font(.system(size: 12)).foregroundStyle(.green)
         }
-        ForEach(items.prefix(shown)) { task in
-            TaskRow(tasks: tasks, task: task)
-                .transition(.opacity.combined(with: .move(edge: .leading)))
+        ForEach(items.prefix(showAll ? items.count : shown)) { task in
+            VStack(alignment: .leading, spacing: 6) {
+                TaskRow(tasks: tasks, task: task, isOpen: open == task.id) {
+                    withAnimation(.easeOut(duration: 0.15)) { open = open == task.id ? nil : task.id }
+                }
+                if open == task.id {
+                    TaskEditor(tasks: tasks, task: task) {
+                        withAnimation(.easeOut(duration: 0.15)) { open = nil }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .leading)))
         }
         if items.count > shown {
-            Text("+\(items.count - shown) more").font(.system(size: 11)).foregroundStyle(.secondary)
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { showAll.toggle() }
+            } label: {
+                Text(showAll ? "Show less" : "+\(items.count - shown) more")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(showAll ? "Show the first \(shown) tasks only" : "Show every task")
         }
         AddTaskRow(tasks: tasks)
         if let gone = tasks.deleted {
@@ -307,6 +441,9 @@ private struct TaskList: View {
 private struct TaskRow: View {
     @ObservedObject var tasks: TickTickTasks
     let task: TickTickTask
+    var isOpen = false
+    /// Opens or closes the task's note and editor.
+    var onOpen: () -> Void = {}
     @State private var hover = false
 
     var body: some View {
@@ -316,12 +453,31 @@ private struct TaskRow: View {
             }
             .buttonStyle(.plain)
             .help("Complete")
-            VStack(alignment: .leading, spacing: 1) {
-                Text(task.title).font(.system(size: 13)).lineLimit(1)
-                if let when = when(task) {
-                    Text(when).font(.system(size: 10)).foregroundStyle(task.overdue ? .red : .secondary)
+            Button(action: onOpen) {
+                HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(task.title).font(.system(size: 13)).lineLimit(isOpen ? 3 : 1)
+                        let tags = task.labels.compactMap { tasks.labels[$0] }
+                        if when(task) != nil || !tags.isEmpty {
+                            HStack(spacing: 4) {
+                                if let when = when(task) {
+                                    Text(when).font(.system(size: 10)).foregroundStyle(task.overdue ? .red : .secondary)
+                                        .fixedSize()
+                                }
+                                ForEach(tags, id: \.id) { TagChip(label: $0) }
+                            }
+                            .lineLimit(1)
+                        }
+                    }
+                    if !task.notes.isEmpty && !isOpen {
+                        Image(systemName: "note.text").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(isOpen ? "Close" : (tasks.canEdit ? "Show and edit" : "Show the note"))
             Spacer(minLength: 8)
             Button { tasks.delete(task) } label: {
                 Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -344,6 +500,139 @@ private struct TaskRow: View {
         return task.allDay ? "Today" : due.formatted(date: .omitted, time: .shortened)
     }
 
+}
+
+/// An OpenTodo label in its own colour: a tinted capsule with the name.
+private struct TagChip: View {
+    let label: OpenTodoLabel
+    var body: some View {
+        let color = Color(hex: label.color) ?? .secondary
+        Text(label.name)
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(Capsule().fill(color.opacity(0.18)))
+            .layoutPriority(-1)
+    }
+}
+
+/// An open task: its note, and (with OpenTodo) its title, note and date to change.
+private struct TaskEditor: View {
+    @ObservedObject var tasks: TickTickTasks
+    let task: TickTickTask
+    let close: () -> Void
+    @State private var editing = false
+    @State private var title = ""
+    @State private var notes = ""
+    @State private var hasDate = false
+    @State private var hasTime = false
+    @State private var date = Date()
+
+    var body: some View {
+        if editing {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Title", text: $title)
+                    .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                TextEditor(text: $notes)
+                    .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .frame(height: 80)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.07)))
+                    .overlay(alignment: .topLeading) {
+                        if notes.isEmpty {
+                            Text("Note").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 4)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                HStack(spacing: 4) {
+                    chip("Today") { setDay(0) }
+                    chip("Tomorrow") { setDay(1) }
+                    chip("Next week") { setDay(7) }
+                    chip("No date") { hasDate = false }
+                }
+                if hasDate {
+                    HStack(spacing: 8) {
+                        DatePicker("", selection: $date, displayedComponents: hasTime ? [.date, .hourAndMinute] : [.date])
+                            .labelsHidden().datePickerStyle(.field).font(.system(size: 12))
+                        Toggle("Time", isOn: $hasTime).toggleStyle(.checkbox).font(.system(size: 11))
+                        Spacer(minLength: 0)
+                    }
+                } else {
+                    Text("No date").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Cancel") { finish() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Save") {
+                        tasks.update(task, title: title, notes: notes, due: hasDate ? date : nil, allDay: !hasTime)
+                        finish()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .font(.system(size: 12))
+            }
+            .padding(.leading, 25)
+            .onAppear { CardPopover.shared.beginEditing() }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                if task.notes.isEmpty {
+                    Text("No note").font(.system(size: 11)).foregroundStyle(.tertiary)
+                } else {
+                    Text((try? AttributedString(markdown: task.notes,
+                                                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(task.notes))
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(12)
+                }
+                if tasks.canEdit {
+                    Button { start() } label: {
+                        Label("Edit", systemImage: "pencil").font(.system(size: 11))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.blue)
+                }
+            }
+            .padding(.leading, 25)
+        }
+    }
+
+    private func chip(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(name).font(.system(size: 10.5))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Capsule().fill(Color.white.opacity(0.1)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setDay(_ offset: Int) {
+        let cal = Calendar.current
+        let base = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: Date()))!
+        if hasTime, hasDate {
+            let c = cal.dateComponents([.hour, .minute], from: date)
+            date = cal.date(bySettingHour: c.hour ?? 9, minute: c.minute ?? 0, second: 0, of: base) ?? base
+        } else {
+            date = base
+        }
+        hasDate = true
+    }
+
+    private func start() {
+        title = task.title
+        notes = task.notes
+        hasDate = task.due != nil
+        hasTime = task.due != nil && !task.allDay
+        date = task.due ?? Calendar.current.startOfDay(for: Date())
+        editing = true
+    }
+
+    private func finish() {
+        editing = false
+        CardPopover.shared.endEditing()
+        close()
+    }
 }
 
 /// TickTick's priority colours: high red, medium orange, low blue, none grey.
@@ -444,7 +733,7 @@ private struct AddTaskRow: View {
         if open {
             HStack(spacing: 10) {
                 Image(systemName: "plus.circle").font(.system(size: 15)).foregroundStyle(taskColor(priority))
-                TextField("New task in Inbox", text: $text)
+                TextField("New task in \(tasks.addTarget.name)", text: $text)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($focused)

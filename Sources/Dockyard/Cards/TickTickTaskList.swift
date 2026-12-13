@@ -13,10 +13,16 @@ struct TickTickTask: Identifiable, Equatable {
     let priority: Int
     /// TickTick's own list order (sortOrder), used for undated tasks.
     let order: Int
+    /// The task's note (TickTick's content, OpenTodo's Markdown description).
+    let notes: String
+    /// OpenTodo label ids (TickTick's tags are not shown).
+    let labels: [String]
 
-    init(id: String, projectId: String, title: String, due: Date?, allDay: Bool = false, priority: Int = 0, order: Int = 0) {
+    init(id: String, projectId: String, title: String, due: Date?, allDay: Bool = false, priority: Int = 0, order: Int = 0,
+         notes: String = "", labels: [String] = []) {
         self.id = id; self.projectId = projectId; self.title = title
-        self.due = due; self.allDay = allDay; self.priority = priority; self.order = order
+        self.due = due; self.allDay = allDay; self.priority = priority; self.order = order; self.notes = notes
+        self.labels = labels
     }
 
     var overdue: Bool { due.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false }
@@ -38,7 +44,8 @@ enum TickTickTaskList {
             return TickTickTask(id: id, projectId: projectId, title: title.isEmpty ? "Untitled" : title,
                                 due: due, allDay: t["isAllDay"] as? Bool ?? false,
                                 priority: (t["priority"] as? NSNumber)?.intValue ?? 0,
-                                order: (t["sortOrder"] as? NSNumber)?.intValue ?? 0)
+                                order: (t["sortOrder"] as? NSNumber)?.intValue ?? 0,
+                                notes: (t["content"] as? String) ?? (t["desc"] as? String) ?? "")
         }
         return sorted(tasks, now: now)
     }
