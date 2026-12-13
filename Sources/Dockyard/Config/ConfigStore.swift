@@ -3,7 +3,7 @@ import Combine
 
 /// The cards that sit next to the apps, in the order of the reference design.
 enum WidgetKind: String, Codable, CaseIterable, Identifiable {
-    case weather, folder, habits, nowplaying, github, reminders, screentime
+    case weather, folder, habits, nowplaying, github, reminders, screentime, jira, youtrack
 
     var id: String { rawValue }
 
@@ -16,6 +16,8 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .github: "GitHub"
         case .reminders: "Reminders"
         case .screentime: "Screen Time & Battery"
+        case .jira: "Jira"
+        case .youtrack: "YouTrack"
         }
     }
 
@@ -28,8 +30,14 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .github: "square.grid.3x3.fill"
         case .reminders: "checklist"
         case .screentime: "battery.75percent"
+        case .jira: "ticket"
+        case .youtrack: "ticket.fill"
         }
     }
+
+    /// Cards that size themselves to what they show (the ticket boards); the others take
+    /// `aspect`.
+    var fitsContent: Bool { self == .jira || self == .youtrack }
 
     /// Card width as a multiple of the card height.
     var aspect: Double {
@@ -40,6 +48,7 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .nowplaying: 3.7
         case .github, .habits: 2.9
         case .reminders: 2.9
+        case .jira, .youtrack: 2.9
         }
     }
 }
@@ -52,7 +61,8 @@ struct WidgetEntry: Codable, Equatable, Identifiable {
 
 struct DockConfig: Codable, Equatable {
     var pinnedApps: [String] = DockConfig.defaultPinned
-    var widgets: [WidgetEntry] = WidgetKind.allCases.map { WidgetEntry(kind: $0, enabled: true) }
+    /// Ticket cards start off: they need an account first.
+    var widgets: [WidgetEntry] = WidgetKind.allCases.map { WidgetEntry(kind: $0, enabled: $0 != .jira && $0 != .youtrack) }
     var iconSize: Double = 52
     var autohide = false
     /// Slide away while the active window reaches down to where the bar sits (full-screen
@@ -86,6 +96,17 @@ struct DockConfig: Codable, Equatable {
     var openTodoURL = ""
     /// OpenTodo projects whose tasks the card shows ("inbox" for the Inbox); empty shows them all.
     var openTodoProjects: [String] = []
+
+    /// Jira Cloud site ("https://example.atlassian.net"), Atlassian account email, whether
+    /// the API token is a scoped one (it then goes through api.atlassian.com), and the JQL
+    /// of the issues to show (empty: yours that aren't done).
+    var jiraSite = ""
+    var jiraEmail = ""
+    var jiraScoped = false
+    var jiraJQL = ""
+    /// YouTrack address ("https://example.youtrack.cloud") and search query (empty: yours, unresolved).
+    var youtrackURL = ""
+    var youtrackQuery = ""
     /// Bundle IDs in the app folder card (the first four show on the card).
     var folderApps = ["com.apple.finder", "com.apple.Music", "com.apple.Photos", "com.apple.mail",
                       "com.apple.FaceTime", "com.apple.Maps", "com.apple.AddressBook", "com.apple.TV"]

@@ -260,7 +260,48 @@ private struct AccountsSettings: View {
     @State private var tickSecret = Keychain.get(.tickTickSecret) ?? ""
     @State private var tickToken = ""
     @State private var openTodoToken = ""
+    @State private var jiraToken = ""
+    @State private var hasJiraToken = Keychain.get(.jira) != nil
+    @State private var youtrackToken = ""
+    @State private var hasYouTrackToken = Keychain.get(.youtrack) != nil
+    @ObservedObject private var jira = Cards.shared.jira
+    @ObservedObject private var youtrack = Cards.shared.youtrack
     @State private var hasOpenTodoToken = Keychain.get(.opentodo) != nil
+
+    /// A secret field with Save, and a Status line with Remove once a token is saved.
+    @ViewBuilder
+    private func tokenRow(saved: Binding<Bool>, text: Binding<String>, account: Keychain.Account, prompt: String,
+                          status: String?, refresh: @escaping () -> Void) -> some View {
+        if saved.wrappedValue {
+            LabeledContent("Status") {
+                HStack {
+                    Text(status ?? "Token saved").foregroundStyle(status == nil ? Color.secondary : Color.orange)
+                    Spacer()
+                    Button("Remove") {
+                        Keychain.set(nil, for: account)
+                        saved.wrappedValue = false
+                        refresh()
+                    }
+                }
+            }
+        }
+        HStack {
+            SecureField(saved.wrappedValue ? "Replace token" : "API token", text: text, prompt: Text(prompt))
+            Button("Save") {
+                Keychain.set(text.wrappedValue, for: account)
+                text.wrappedValue = ""
+                saved.wrappedValue = Keychain.get(account) != nil
+                refresh()
+            }
+            .disabled(text.wrappedValue.isEmpty)
+        }
+    }
+
+    /// Turns a card on (it shows in the dock) and reads it.
+    private func enable(_ kind: WidgetKind) {
+        if let i = store.config.widgets.firstIndex(where: { $0.kind == kind }) { store.config.widgets[i].enabled = true }
+        Cards.shared.refresh(kind)
+    }
 
     private var projectSummary: String {
         let chosen = store.config.openTodoProjects
@@ -426,6 +467,41 @@ private struct AccountsSettings: View {
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 if let e = tick.error { Text(e).font(.caption).foregroundStyle(.red) }
+            }
+
+            Section("Jira") {
+                TextField("Site", text: $store.config.jiraSite, prompt: Text("https://example.atlassian.net"))
+                    .onSubmit { jira.refresh() }
+                TextField("Email", text: $store.config.jiraEmail, prompt: Text("you@example.com"))
+                    .onSubmit { jira.refresh() }
+                tokenRow(saved: $hasJiraToken, text: $jiraToken, account: .jira, prompt: "ATATT…", status: jira.error) { jira.refresh() }
+                Toggle("Scoped API token", isOn: $store.config.jiraScoped)
+                    .onChange(of: store.config.jiraScoped) { _, _ in DispatchQueue.main.async { jira.refresh() } }
+                TextField("JQL", text: $store.config.jiraJQL, prompt: Text(JiraAPI.defaultJQL), axis: .vertical)
+                    .lineLimit(1...3)
+                    .onSubmit { jira.refresh() }
+                HStack {
+                    Text("Create an API token at id.atlassian.com (Security → API tokens). Tick Scoped if you made it with scopes (read:jira-work). Leave JQL empty for your open issues.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Create Token…") { Links.open("https://id.atlassian.com/manage-profile/security/api-tokens") }
+                        .buttonStyle(.link).font(.caption)
+                }
+                if !store.isEnabled(.jira), hasJiraToken {
+                    Button("Add the Jira card to the dock") { enable(.jira) }
+                }
+            }
+
+            Section("YouTrack") {
+                TextField("Address", text: $store.config.youtrackURL, prompt: Text("https://example.youtrack.cloud"))
+                    .onSubmit { youtrack.refresh() }
+                tokenRow(saved: $hasYouTrackToken, text: $youtrackToken, account: .youtrack, prompt: "perm:…", status: youtrack.error) { youtrack.refresh() }
+                TextField("Query", text: $store.config.youtrackQuery, prompt: Text(YouTrackAPI.defaultQuery))
+                    .onSubmit { youtrack.refresh() }
+                Text("In YouTrack, open your profile → Account Security → Tokens and create a permanent token (perm:…). A full Authorization value (\"Bearer …\") works too. Leave the query empty for your unresolved issues.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !store.isEnabled(.youtrack), hasYouTrackToken {
+                    Button("Add the YouTrack card to the dock") { enable(.youtrack) }
+                }
             }
 
             Section("Now Playing & Reminders") {

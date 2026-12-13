@@ -8,7 +8,7 @@ enum Keychain {
     private static let service = "Dockyard"
 
     enum Account: String {
-        case github, ticktick, tickTickSecret, opentodo
+        case github, ticktick, tickTickSecret, opentodo, jira, youtrack
     }
 
     static func get(_ account: Account) -> String? {

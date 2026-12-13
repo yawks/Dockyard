@@ -221,7 +221,7 @@ struct CardTile: View {
 
     private var settingsTab: SettingsTab {
         switch kind {
-        case .github, .habits: .accounts
+        case .github, .habits, .jira, .youtrack: .accounts
         case .weather: .weather
         default: .widgets
         }

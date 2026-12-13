@@ -16,6 +16,8 @@ final class Cards: ObservableObject {
     let tasks = TickTickTasks()
     let reminders = RemindersStore()
     let screenTime = ScreenTime()
+    let jira = Tickets(source: .jira)
+    let youtrack = Tickets(source: .youtrack)
     private var timer: Timer?
 
     func start() {
@@ -35,6 +37,8 @@ final class Cards: ObservableObject {
         if store.isEnabled(.habits) { habits.tick(); tasks.tick() }
         if store.isEnabled(.reminders) { reminders.tick() }
         if store.isEnabled(.screentime) { screenTime.tick(); Battery.shared.tick() }
+        if store.isEnabled(.jira) { jira.tick() }
+        if store.isEnabled(.youtrack) { youtrack.tick() }
     }
 
     /// Re-fetches everything, e.g. after a setting changed.
@@ -45,6 +49,8 @@ final class Cards: ObservableObject {
         if kind == nil || kind == .habits { habits.refresh(); tasks.refresh() }
         if kind == nil || kind == .reminders { reminders.refresh() }
         if kind == nil || kind == .nowplaying { nowPlaying.poll() }
+        if kind == nil || kind == .jira { jira.refresh() }
+        if kind == nil || kind == .youtrack { youtrack.refresh() }
     }
 }
 
@@ -64,9 +70,11 @@ struct CardFace: View {
             case .github: GitHubCard(gh: cards.github, h: h)
             case .reminders: RemindersCard(r: cards.reminders, h: h)
             case .screentime: ScreenTimeCard(st: cards.screenTime, h: h)
+            case .jira: TicketsCard(model: cards.jira, h: h)
+            case .youtrack: TicketsCard(model: cards.youtrack, h: h)
             }
         }
-        .frame(width: (h * kind.aspect).rounded(), height: h)
+        .frame(width: kind.fitsContent ? nil : (h * kind.aspect).rounded(), height: h)
         .background(CardBackground(h: h))
         .clipShape(RoundedRectangle(cornerRadius: CardStyle.radius(h), style: .continuous))
         .environment(\.colorScheme, .dark)
@@ -87,6 +95,8 @@ struct CardDetail: View {
         case .github: GitHubDetail(gh: cards.github)
         case .reminders: RemindersDetail(r: cards.reminders)
         case .screentime: ScreenTimeDetail(st: cards.screenTime)
+        case .jira: TicketsDetail(model: cards.jira)
+        case .youtrack: TicketsDetail(model: cards.youtrack)
         }
     }
 }
