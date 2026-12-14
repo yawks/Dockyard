@@ -108,6 +108,15 @@ private struct GeneralSettings: View {
                 Text("Replace the macOS Dock")
             }
 
+            Section("Appearance") {
+                Picker("Theme", selection: $store.config.theme) {
+                    ForEach(ThemeChoice.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("System follows macOS, switching between light and dark with it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Menu bar") {
                 Toggle("Show Dockyard in the menu bar", isOn: $store.config.showMenuBarIcon)
                 Text("When hidden, open Settings by right-clicking the bar, or by opening Dockyard again from Applications or Spotlight.")

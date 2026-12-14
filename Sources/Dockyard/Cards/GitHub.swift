@@ -161,7 +161,7 @@ struct Heatmap: View {
                 }
                 if i == shown.count - 1 {
                     g.stroke(Path(roundedRect: rect.insetBy(dx: -0.5, dy: -0.5), cornerRadius: cell * 0.3),
-                             with: .color(.white.opacity(0.55)), lineWidth: max(0.5, cell * 0.12))
+                             with: .color(Color.ink.opacity(0.55)), lineWidth: max(0.5, cell * 0.12))
                 }
             }
         }
@@ -173,7 +173,7 @@ struct Heatmap: View {
         case 2: Color(red: 0.0, green: 0.43, blue: 0.2)
         case 3: Color(red: 0.15, green: 0.65, blue: 0.25)
         case 4: Color(red: 0.22, green: 0.83, blue: 0.33)
-        default: Color.white.opacity(0.09)
+        default: CardStyle.emptyCell
         }
     }
 
@@ -291,7 +291,7 @@ struct ContributionGraph: View {
                             g.fill(path, with: .color(Heatmap.color(0)))
                         }
                         g.stroke(Path(roundedRect: rect.insetBy(dx: -0.5, dy: -0.5), cornerRadius: cell * 0.3),
-                                 with: .color(.white.opacity(0.55)), lineWidth: max(0.75, cell * 0.1))
+                                 with: .color(Color.ink.opacity(0.55)), lineWidth: max(0.75, cell * 0.1))
                     } else {
                         g.fill(path, with: .color(Heatmap.color(day.level)))
                     }

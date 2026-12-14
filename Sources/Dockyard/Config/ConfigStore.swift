@@ -46,7 +46,8 @@ enum WidgetKind: String, Codable, CaseIterable, Identifiable {
         case .folder: 1
         case .screentime: 2.3
         case .nowplaying: 3.7
-        case .github, .habits: 2.9
+        case .github: 2.9
+        case .habits: 3.2   // room for what's left, overdue and today's habits beside the grid
         case .reminders: 2.9
         case .jira, .youtrack: 2.9
         }
@@ -81,6 +82,8 @@ struct DockConfig: Codable, Equatable {
     /// Show Dockyard's icon in the menu bar. Without it, Settings is in the bar's right-click
     /// menu, or opens when you open Dockyard again (from Applications or Spotlight).
     var showMenuBarIcon = true
+    /// Dark, light, or following macOS.
+    var theme: ThemeChoice = .dark
 
     var weatherCity = ""
     var weatherLat: Double?

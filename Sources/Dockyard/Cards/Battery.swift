@@ -140,7 +140,7 @@ final class Battery: ObservableObject {
         if critical { return Self.red }
         if low { return Self.orange }
         if lowPowerMode { return Color(red: 1, green: 0.8, blue: 0) }
-        return .white
+        return .ink
     }
 
     var percentText: String { "\(Int((level * 100).rounded()))%" }
@@ -171,7 +171,7 @@ struct BatteryGlyph: View {
             let inset = line + max(1, h * 0.07)
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: h * 0.3, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.4), lineWidth: line)
+                    .strokeBorder(Color.ink.opacity(0.4), lineWidth: line)
                     .frame(width: body)
                 RoundedRectangle(cornerRadius: h * 0.18, style: .continuous)
                     .fill(color)
@@ -180,7 +180,7 @@ struct BatteryGlyph: View {
                     .shadow(color: color.opacity(plugged ? 0.7 : 0), radius: 3)
                     .animation(.spring(response: 0.6, dampingFraction: 0.85), value: level)
                 UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: nub, topTrailingRadius: nub)
-                    .fill(Color.white.opacity(0.4))
+                    .fill(Color.ink.opacity(0.4))
                     .frame(width: nub, height: h * 0.36)
                     .offset(x: body + 1)
                 if plugged {

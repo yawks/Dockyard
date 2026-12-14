@@ -146,9 +146,8 @@ struct BarBackground: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         shape
             .fill(.ultraThinMaterial)
-            .overlay(shape.fill(Color(white: 0.04).opacity(0.78)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-            .environment(\.colorScheme, .dark)
+            .overlay(shape.fill(Color.adaptive(dark: NSColor(white: 0.04, alpha: 0.78), light: NSColor(white: 0.97, alpha: 0.72))))
+            .overlay(shape.strokeBorder(Color.adaptive(dark: NSColor(white: 1, alpha: 0.1), light: NSColor(white: 0, alpha: 0.1)), lineWidth: 1))
             // Small enough to fade out inside the window's 9 pt margin: a bigger shadow gets
             // cut off at the window's edge and shows as a grey band over light windows.
             .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
@@ -159,7 +158,7 @@ struct BarBackground: View {
 struct DockDivider: View {
     let h: CGFloat
     var body: some View {
-        Capsule().fill(Color.white.opacity(0.18)).frame(width: 1, height: h * 0.62)
+        Capsule().fill(Color.ink.opacity(0.18)).frame(width: 1, height: h * 0.62)
     }
 }
 
@@ -173,7 +172,7 @@ struct CardTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CardStyle.radius(h), style: .continuous)
         CardFace(kind: kind, h: h)
-            .overlay(shape.strokeBorder(Color.white.opacity(hovering ? 0.16 : 0), lineWidth: 1))
+            .overlay(shape.strokeBorder(Color.ink.opacity(hovering ? 0.16 : 0), lineWidth: 1))
             // A soft light sweeps across the card when the pointer arrives.
             .overlay {
                 GeometryReader { g in

@@ -541,7 +541,7 @@ private struct TaskRow: View {
                 Button { tasks.delete(task) } label: {
                     Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(.secondary)
                         .frame(width: 22, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(white: 0.16)))
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.adaptive(dark: 0.16, light: 0.97)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -599,7 +599,7 @@ private struct TaskEditor: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .frame(height: 80)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.07)))
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.ink.opacity(0.07)))
                     .overlay(alignment: .topLeading) {
                         if notes.isEmpty {
                             Text("Note").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 9).padding(.vertical, 4)
@@ -663,7 +663,7 @@ private struct TaskEditor: View {
         Button(action: action) {
             Text(name).font(.system(size: 10.5))
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.1)))
+                .background(Capsule().fill(Color.ink.opacity(0.1)))
         }
         .buttonStyle(.plain)
     }
@@ -747,7 +747,7 @@ private struct HabitRow: View {
             }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(hover ? 0.07 : 0)))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink.opacity(hover ? 0.07 : 0)))
         .padding(.horizontal, -6)
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
@@ -765,9 +765,9 @@ private struct DaySquare: View {
     var body: some View {
         Button(action: action) {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(done ? color : Color.white.opacity(hover ? 0.22 : 0.1))
+                .fill(done ? color : (hover ? Color.ink.opacity(0.22) : CardStyle.emptyCell))
                 .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .strokeBorder(Color.white.opacity(today ? 0.45 : (hover ? 0.3 : 0)), lineWidth: 1))
+                    .strokeBorder(Color.ink.opacity(today ? 0.45 : (hover ? 0.3 : 0)), lineWidth: 1))
                 .frame(width: 13, height: 13)
                 .opacity(pending ? 0.5 : 1)
                 .scaleEffect(hover ? 1.15 : 1)
@@ -812,7 +812,7 @@ private struct AddTaskRow: View {
                                 .opacity(priority == 0 || priority == level ? 1 : 0.4)
                                 .frame(width: 20, height: 20)
                                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(Color.white.opacity(priority == level ? 0.12 : 0)))
+                                    .fill(Color.ink.opacity(priority == level ? 0.12 : 0)))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

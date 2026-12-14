@@ -28,7 +28,7 @@ final class CardPopover {
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 3)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
-        p.appearance = NSAppearance(named: .darkAqua)   // same dark look in light mode
+        // Its appearance is the app's (Settings → General → Theme).
         return p
     }()
 
@@ -69,10 +69,9 @@ final class CardPopover {
         pending?.cancel()
         pinned = false
         let content = CardDetail(kind: kind)
-            .background(Frosted().overlay(Color(white: 0.05).opacity(0.6)))
-            .environment(\.colorScheme, .dark)
+            .background(Frosted().overlay(Color.adaptive(dark: NSColor(white: 0.05, alpha: 0.6), light: NSColor(white: 1, alpha: 0.45))))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.ink.opacity(0.12), lineWidth: 1))
             .onHover { inside in
                 Task { @MainActor in
                     let p = CardPopover.shared

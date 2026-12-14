@@ -77,8 +77,7 @@ struct CardFace: View {
         .frame(width: kind.fitsContent ? nil : (h * kind.aspect).rounded(), height: h)
         .background(CardBackground(h: h))
         .clipShape(RoundedRectangle(cornerRadius: CardStyle.radius(h), style: .continuous))
-        .environment(\.colorScheme, .dark)
-    }
+            }
 }
 
 /// The mini window for a kind.
@@ -121,7 +120,7 @@ struct WeatherCard: View {
                         Image(systemName: d.sky.symbol(isDay: true)).symbolRenderingMode(.multicolor)
                             .font(.system(size: CardStyle.text(h, 0.26, min: 10))).frame(height: h * 0.32)
                         Text("\(Int(d.high.rounded()))°")
-                            .font(.system(size: CardStyle.text(h, 0.24, min: 9.5), weight: .semibold)).monospacedDigit().foregroundStyle(.white)
+                            .font(.system(size: CardStyle.text(h, 0.24, min: 9.5), weight: .semibold)).monospacedDigit().foregroundStyle(Color.ink)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -189,7 +188,7 @@ struct RingCard: View {
     var body: some View {
         let line = max(2.5, h * 0.08)
         ZStack {
-            Circle().stroke(Color.white.opacity(0.1), lineWidth: line)
+            Circle().stroke(Color.ink.opacity(0.1), lineWidth: line)
             Circle().trim(from: 0, to: min(1, progress))
                 .stroke(AngularGradient(colors: [color.opacity(0.55), color], center: .center,
                                         startAngle: .degrees(0), endAngle: .degrees(360 * max(0.05, min(1, progress)))),
@@ -199,7 +198,7 @@ struct RingCard: View {
                 .opacity(progress > 0.005 ? 1 : 0)   // no lone dot at zero
                 .animation(.easeOut(duration: 0.6), value: progress)
             Text(value).font(.system(size: CardStyle.text(h, 0.24, min: 9), weight: .semibold)).monospacedDigit()
-                .foregroundStyle(.white).minimumScaleFactor(0.6).lineLimit(1)
+                .foregroundStyle(Color.ink).minimumScaleFactor(0.6).lineLimit(1)
                 .padding(.horizontal, line * 1.4)
         }
         .padding(h * 0.12)
@@ -252,7 +251,7 @@ private struct BatteryPart: View {
                 HStack(spacing: h * 0.05) {
                     Text(battery.percentText)
                         .font(.system(size: CardStyle.text(h, 0.27, min: 10), weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(battery.low ? battery.color : .white)
+                        .foregroundStyle(battery.low ? battery.color : Color.ink)
                         .contentTransition(.numericText(value: battery.level))
                         .animation(.easeOut(duration: 0.4), value: battery.level)
                     if battery.low {
@@ -284,7 +283,7 @@ private struct BatteryPart: View {
 struct GraphCard<Badge: View>: View {
     let value: String
     let label: String
-    var valueColor: Color = .white
+    var valueColor: Color = .ink
     let days: [GitHub.Day]
     let h: CGFloat
     @ViewBuilder var badge: Badge
@@ -344,11 +343,11 @@ struct HabitsCard: View {
             let todays = model.todays
             GraphCard(value: "\(tasks.items.count + model.leftToday)", label: "left", days: tasks.doneDays, h: h) {
                 if overdue > 0 {
-                    Label("\(overdue)", systemImage: "exclamationmark.circle").foregroundStyle(Color.red)
+                    TinyBadge(symbol: "exclamationmark.circle.fill", text: "\(overdue)", color: .red)
                 }
                 if !todays.isEmpty {
-                    Label("\(todays.count - model.leftToday)/\(todays.count)", systemImage: "leaf.fill")
-                        .foregroundStyle(model.leftToday == 0 ? CardStyle.green : CardStyle.secondary)
+                    TinyBadge(symbol: "leaf.fill", text: "\(todays.count - model.leftToday)/\(todays.count)",
+                              color: model.leftToday == 0 ? CardStyle.green : CardStyle.secondary)
                 } else if overdue == 0, tasks.doneToday > 0 {
                     Label("\(tasks.doneToday)", systemImage: "checkmark").foregroundStyle(CardStyle.green)
                 }
@@ -364,6 +363,21 @@ struct HabitsCard: View {
                 }
             }
         }
+    }
+}
+
+/// An icon and a number packed tight (a Label leaves a wide gap), for the line under a
+/// card's big number where every point counts.
+struct TinyBadge: View {
+    let symbol: String
+    let text: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 1.5) {
+            Image(systemName: symbol).imageScale(.small)
+            Text(text).monospacedDigit()
+        }
+        .foregroundStyle(color)
     }
 }
 
@@ -399,7 +413,7 @@ struct NowPlayingCard: View {
             art
             VStack(alignment: .leading, spacing: 1) {
                 let title = np.title.isEmpty ? (np.error ?? (np.running ? "Not Playing" : "Spotify")) : np.title
-                Marquee(text: title, font: .system(size: CardStyle.text(h, 0.25, min: 10), weight: .semibold), color: .white).id(title)
+                Marquee(text: title, font: .system(size: CardStyle.text(h, 0.25, min: 10), weight: .semibold), color: .ink).id(title)
                 HStack(spacing: 4) {
                     if np.running && !np.title.isEmpty {
                         EqualizerBars(playing: np.playing, color: NSColor(np.tint ?? CardStyle.green))
@@ -409,9 +423,9 @@ struct NowPlayingCard: View {
                             font: .system(size: CardStyle.text(h, 0.21, min: 9), weight: .medium), color: CardStyle.secondary).id(np.artist)
                 }
                 GeometryReader { g in
-                    Capsule().fill(Color.white.opacity(0.15))
+                    Capsule().fill(Color.ink.opacity(0.15))
                         .overlay(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.85)).frame(width: max(0, g.size.width * np.progress))
+                            Capsule().fill(Color.ink.opacity(0.85)).frame(width: max(0, g.size.width * np.progress))
                         }
                 }
                 .frame(height: 2.5)
@@ -426,7 +440,7 @@ struct NowPlayingCard: View {
         .padding(.trailing, h * 0.16)
         .background(alignment: .leading) {
             // The cover's colour spills into the card, and glows brighter while the volume moves.
-            let tint = np.tint ?? (showVolume ? .white : .clear)
+            let tint = np.tint ?? (showVolume ? Color.ink : .clear)
             LinearGradient(colors: [tint.opacity(showVolume ? 0.75 : 0.5), tint.opacity(showVolume ? 0.3 : 0.12), .clear],
                            startPoint: .leading, endPoint: .trailing)
                 .animation(.easeInOut(duration: 0.8), value: np.tint)
@@ -439,15 +453,15 @@ struct NowPlayingCard: View {
         let level = volume.muted ? 0 : CGFloat(volume.level)
         let symbol = level == 0 ? "speaker.slash.fill"
             : level < 0.34 ? "speaker.wave.1.fill" : level < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
-        let color = np.tint.map { Color(nsColor: NSColor($0).blended(withFraction: 0.35, of: .white) ?? .white) } ?? .white
+        let color = np.tint.map { Color(nsColor: NSColor($0).blended(withFraction: 0.35, of: .white) ?? .white) } ?? Color.ink
         return HStack(spacing: 4) {
             Image(systemName: symbol)
                 .font(.system(size: CardStyle.text(h, 0.17, min: 8), weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.ink)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: CardStyle.text(h, 0.26, min: 12), alignment: .leading)
             GeometryReader { g in
-                Capsule().fill(Color.white.opacity(0.18))
+                Capsule().fill(Color.ink.opacity(0.18))
                     .overlay(alignment: .leading) {
                         Capsule().fill(color)
                             .frame(width: max(4, g.size.width * level))
@@ -488,9 +502,9 @@ struct NowPlayingCard: View {
         return Button { np.playPause() } label: {
             Image(systemName: np.playing ? "pause.fill" : "play.fill")
                 .font(.system(size: d * 0.42, weight: .bold))
-                .foregroundStyle(.black)
+                .foregroundStyle(Color.paper)
                 .frame(width: d, height: d)
-                .background(Circle().fill(Color.white))
+                .background(Circle().fill(Color.ink))
                 .shadow(color: (np.tint ?? .white).opacity(np.playing ? 0.7 : 0), radius: 6)
                 .contentShape(Circle())
         }
@@ -521,14 +535,14 @@ struct RemindersCard: View {
                     Text(ctx.date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                         .font(.system(size: CardStyle.text(h, 0.18, min: 8), weight: .bold)).foregroundStyle(Color(red: 1, green: 0.3, blue: 0.27))
                     Text(ctx.date.formatted(.dateTime.day()))
-                        .font(.system(size: h * 0.46, weight: .light)).monospacedDigit().foregroundStyle(.white)
+                        .font(.system(size: h * 0.46, weight: .light)).monospacedDigit().foregroundStyle(Color.ink)
                 }
                 .fixedSize()
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text("\(r.items.count)").font(.system(size: CardStyle.text(h, 0.3, min: 11), weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(r.items.contains(where: \.overdue) ? Color.red : .white)
+                        .foregroundStyle(r.items.contains(where: \.overdue) ? Color.red : Color.ink)
                     Text("to do").font(.system(size: CardStyle.text(h, 0.2, min: 8.5), weight: .medium)).foregroundStyle(CardStyle.secondary)
                 }
                 Group {
@@ -540,7 +554,7 @@ struct RemindersCard: View {
                                 Circle().strokeBorder(item.color, lineWidth: 1.2).frame(width: 9, height: 9).contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            Text(item.title).foregroundStyle(.white.opacity(0.9))
+                            Text(item.title).foregroundStyle(Color.ink.opacity(0.9))
                         }
                     } else {
                         Label("All done", systemImage: "checkmark.circle.fill").foregroundStyle(CardStyle.green)

@@ -22,7 +22,7 @@ struct AppIconView: View {
             // The running dot sits under the icon, in the bar's bottom margin.
             .overlay(alignment: .bottom) {
                 Circle()
-                    .fill(Color.white.opacity(isRunning ? 0.8 : apps.isLingering(app.id) ? 0.35 : 0))
+                    .fill(Color.ink.opacity(isRunning ? 0.8 : apps.isLingering(app.id) ? 0.35 : 0))
                     .frame(width: 3.5, height: 3.5)
                     .offset(y: 5)
             }

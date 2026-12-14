@@ -51,7 +51,7 @@ struct MonthView: View {
                     .font(.system(size: 12, weight: today ? .semibold : .regular)).monospacedDigit()
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(today ? Color.red : .clear))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(isSelected && !today ? 0.6 : 0), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(Color.ink.opacity(isSelected && !today ? 0.6 : 0), lineWidth: 1))
                     .foregroundStyle(today ? .white : .primary)
                 Circle().fill(marks[date] ?? .clear).frame(width: 4, height: 4)
             }

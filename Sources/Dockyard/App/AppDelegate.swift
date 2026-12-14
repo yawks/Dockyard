@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = ConfigStore.shared
         quitCleanlyOnSignals()
+        Theme.start()
         Cards.shared.start()
         dock = DockController()
         dock.show()

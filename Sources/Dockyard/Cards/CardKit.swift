@@ -50,9 +50,16 @@ private struct LivelyKey: EnvironmentKey {
 /// Colours and proportions of the card bar, taken from the reference design:
 /// a near-black bar holding rounded dark-grey cards.
 enum CardStyle {
-    static let cardFill = LinearGradient(colors: [Color(white: 0.165), Color(white: 0.13)], startPoint: .top, endPoint: .bottom)
-    static let stroke = Color.white.opacity(0.07)
-    static let secondary = Color.white.opacity(0.5)
+    /// Light cards are a soft grey, a step darker than the light bar, so they read as tiles
+    /// on it rather than melting into it.
+    static let cardFill = LinearGradient(colors: [Color.adaptive(dark: 0.165, light: 0.925), Color.adaptive(dark: 0.13, light: 0.885)],
+                                         startPoint: .top, endPoint: .bottom)
+    static let stroke = Color.adaptive(dark: NSColor(white: 1, alpha: 0.07), light: NSColor(white: 0, alpha: 0.08))
+    /// Labels and quiet numbers. Darker on light cards: the same see-through grey that
+    /// reads on dark grey washes out on white.
+    static let secondary = Color.adaptive(dark: NSColor(white: 1, alpha: 0.5), light: NSColor(white: 0, alpha: 0.58))
+    /// Empty squares in the graphs and boards.
+    static let emptyCell = Color.adaptive(dark: NSColor(white: 1, alpha: 0.09), light: NSColor(white: 0, alpha: 0.11))
     static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
     static func radius(_ h: CGFloat) -> CGFloat { (h * 0.22).rounded() }
     /// A font size that scales with the card but never gets too small to read.
@@ -76,8 +83,7 @@ struct Frosted: NSViewRepresentable {
         v.material = .hudWindow
         v.blendingMode = .behindWindow
         v.state = .active
-        // Always dark: the text on top is white, and in light mode the frost would be too.
-        v.appearance = NSAppearance(named: .darkAqua)
+        // Takes the app's appearance (Settings → General → Theme), like the text on it.
         return v
     }
     func updateNSView(_ v: NSVisualEffectView, context: Context) {}
@@ -101,8 +107,7 @@ struct DetailCard<Content: View>: View {
         }
         .padding(16)
         .frame(width: 300, alignment: .leading)
-        .environment(\.colorScheme, .dark)
-    }
+            }
 }
 
 struct Marquee: View {

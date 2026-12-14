@@ -362,7 +362,7 @@ struct TicketsCard: View {
             HStack(spacing: h * 0.14) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(model.items.count)").font(.system(size: h * 0.4, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(.white).minimumScaleFactor(0.6)
+                        .foregroundStyle(Color.ink).minimumScaleFactor(0.6)
                     HStack(spacing: 3) {
                         Text(model.source.name).foregroundStyle(CardStyle.secondary)
                         if model.bugCount > 0 {
@@ -431,7 +431,7 @@ struct TicketBoard: View {
                                 g.fill(path, with: .color(color.opacity(0.85)))
                             }
                         } else {
-                            g.fill(path, with: .color(.white.opacity(0.06)))
+                            g.fill(path, with: .color(CardStyle.emptyCell))
                         }
                     }
                     x += cell + gap
@@ -543,7 +543,7 @@ private struct TicketRow: View {
                 }
             }
             .padding(.horizontal, 6).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(hover ? 0.07 : 0)))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink.opacity(hover ? 0.07 : 0)))
             .padding(.horizontal, -6)
             .contentShape(Rectangle())
         }
