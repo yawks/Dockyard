@@ -308,7 +308,8 @@ final class TickTickTasks: ObservableObject {
                 refreshLabels()
                 if projects.isEmpty { refreshProjects() }
                 let chosen = chosenProjects
-                let list = OpenTodoTaskList.parse(try JSONSerialization.jsonObject(with: data), now: Date())
+                let list = OpenTodoTaskList.parse(try JSONSerialization.jsonObject(with: data), now: Date(),
+                                                  shownHabits: Set(Cards.shared.habits.habits.map(\.id)))
                     .filter { chosen.isEmpty || chosen.contains($0.projectId) }
                 failures = 0
                 problem = nil

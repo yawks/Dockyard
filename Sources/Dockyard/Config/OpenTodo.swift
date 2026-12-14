@@ -82,17 +82,21 @@ enum OpenTodo {
 
 /// Reads OpenTodo tasks into the card's task rows. Kept apart from the network code.
 enum OpenTodoTaskList {
-    /// Open tasks for the card, like TickTick's: overdue, today's and undated ones. Habits
-    /// (shown as habits), parked (someday) and deferred tasks are left out.
-    static func parse(_ json: Any, now: Date) -> [TickTickTask] {
+    /// Open tasks for the card, like TickTick's: overdue, today's and undated ones. Parked
+    /// (someday) and deferred tasks are left out, and so are the habits in `shownHabits`
+    /// (they show under Habits); a habit the habits list didn't give stays a task, so it
+    /// shows somewhere.
+    static func parse(_ json: Any, now: Date, shownHabits: Set<String> = []) -> [TickTickTask] {
         let list = (json as? [String: Any])?["tasks"] as? [[String: Any]] ?? (json as? [[String: Any]] ?? [])
         let cal = Calendar.current
         let endOfDay = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
         let today = OpenTodo.day(now)
         let tasks: [TickTickTask] = list.compactMap { t in
+            // An open record with `series_id` is one occurrence of a repeating task that was
+            // moved or edited on its own: still to do, so it shows like any task.
             guard isNull(t["completed_at"]), isNull(t["deleted_at"]),
-                  t["habit"] as? Bool != true, t["skipped"] as? Bool != true,
-                  isNull(t["series_id"]) else { return nil }
+                  !(t["habit"] as? Bool == true && shownHabits.contains(t["id"] as? String ?? "")),
+                  t["skipped"] as? Bool != true else { return nil }
             if let start = t["start"] as? String {
                 if start == "someday" { return nil }
                 if start.count == 10, start > today { return nil }   // deferred to a later day
@@ -102,6 +106,20 @@ enum OpenTodoTaskList {
             return task
         }
         return TickTickTaskList.sorted(tasks, now: now)
+    }
+
+    /// Why `parse` leaves a task out, for `--opentodo-check`.
+    static func whyHidden(_ t: [String: Any], now: Date) -> String {
+        if !isNull(t["completed_at"]) { return "hidden: completed" }
+        if !isNull(t["deleted_at"]) { return "hidden: in the Trash" }
+        if t["skipped"] as? Bool == true { return "hidden: skipped" }
+        if let start = t["start"] as? String {
+            if start == "someday" { return "hidden: someday" }
+            if start.count == 10, start > OpenTodo.day(now) { return "hidden: deferred to \(start)" }
+        }
+        let endOfDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))!
+        if let due = task(t)?.due, due >= endOfDay { return "hidden: due on a later day" }
+        return "hidden: not in the chosen projects (or not read yet)"
     }
 
     /// One task (also the reply to a create), whatever its date.
@@ -205,6 +223,15 @@ struct OpenTodoLabel: Equatable {
             out[id] = OpenTodoLabel(id: id, name: name, color: color)
         }
         return out
+    }
+}
+
+/// The habits in a `/habits` answer: `{habits: […]}`, or a bare list.
+enum OpenTodoHabitList {
+    static func items(_ json: Any) -> [[String: Any]] {
+        if let list = json as? [[String: Any]] { return list }
+        let dict = json as? [String: Any]
+        return dict?["habits"] as? [[String: Any]] ?? dict?["items"] as? [[String: Any]] ?? []
     }
 }
 

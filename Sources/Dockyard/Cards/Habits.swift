@@ -14,8 +14,15 @@ final class Habits: ObservableObject {
         let goal: Double
         let unit: String
         var value: Double
+        /// Due today (or overdue). OpenTodo says so; TickTick's habits are taken as daily.
+        var dueToday: Bool = true
         var done: Bool { value >= goal }
     }
+
+    /// Today's habits: the ones due today and the ones already done.
+    var todays: [Habit] { habits.filter { $0.done || $0.dueToday } }
+    /// Habits still to do today.
+    var leftToday: Int { todays.filter { !$0.done }.count }
 
     @Published var habits: [Habit] = []
     @Published var error: String?
@@ -161,6 +168,8 @@ final class Habits: ObservableObject {
             pending.remove(key)
             if (200..<300).contains(status) {
                 lastFetch = Date().addingTimeInterval(-5 * 60 + 20)   // re-read soon, not on every click
+                // The check-in is a completed task in OpenTodo: the Done grid counts it.
+                if OpenTodo.isOn { Cards.shared.tasks.refresh() }
             } else {
                 set(habit.id, stamp, old)
                 flash(status == 0 ? "\(name) offline: not saved" : "\(name) refused the check-in (\(status))")
@@ -201,7 +210,7 @@ final class Habits: ObservableObject {
                 let first: Any
                 do { first = try await openTodoGet("/habits?timezone=\(tz)") }
                 catch let e as NSError where e.domain == "OpenTodo" && e.code == 404 { first = ["habits": []] }
-                let list = (first as? [String: Any])?["habits"] as? [[String: Any]] ?? []
+                let list = OpenTodoHabitList.items(first)
                 var habits: [Habit] = []
                 var history: [String: [Int: Double]] = [:]
                 var amounts: Set<String> = []
@@ -212,8 +221,10 @@ final class Habits: ObservableObject {
                     if goalAmount > 0 { amounts.insert(id) }
                     let goal = goalAmount > 0 ? goalAmount : 1
                     let title = (text["title"] as? String) ?? ""
+                    // `current_date` is the day it's next due: today or earlier means it's for today.
+                    let due = (h["current_date"] as? String).map { $0 <= OpenTodo.day(Date()) } ?? true
                     habits.append(Habit(id: id, name: title.isEmpty ? "Untitled" : title, color: OpenTodoHabitColors.color(i),
-                                        goal: goal, unit: text["unit"] as? String ?? "", value: 0))
+                                        goal: goal, unit: text["unit"] as? String ?? "", value: 0, dueToday: due))
                     let detail = try await openTodoGet("/habits/\(id)?from=\(from)&to=\(to)&timezone=\(tz)") as? [String: Any]
                     for d in detail?["days"] as? [[String: Any]] ?? [] {
                         guard let date = d["date"] as? String, let stamp = Int(date.replacingOccurrences(of: "-", with: "")) else { continue }
@@ -230,9 +241,12 @@ final class Habits: ObservableObject {
                 for i in habits.indices { habits[i].value = history[habits[i].id]?[today] ?? 0 }
                 failures = 0
                 amountHabits = amounts
+                let changed = Set(self.habits.map(\.id)) != Set(habits.map(\.id))
                 self.habits = habits
                 self.history = history
                 rebuildGraph()
+                // Habits now shown (or gone) leave (or join) the task list.
+                if changed { Cards.shared.tasks.refresh() }
                 error = nil
             } catch {
                 failures += 1
@@ -326,6 +340,46 @@ struct HabitsDetail: View {
             if let p = tasks.problem, OpenTodo.isOn {
                 Text(p).font(.system(size: 12)).foregroundStyle(.orange)
             }
+            if !tasks.doneDays.isEmpty, h.error == nil {
+                combined
+            } else {
+                separate
+            }
+        }
+    }
+
+    /// OpenTodo: today's tasks, today's habits, then everything done (completing a habit
+    /// day writes a completed task there, so the grid counts both).
+    @ViewBuilder private var combined: some View {
+        if tasks.loaded { TaskList(tasks: tasks) }
+        if !h.habits.isEmpty {
+            Divider().opacity(0.5)
+            HStack(spacing: 6) {
+                Text("Habits").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                if !h.todays.isEmpty {
+                    Text("\(h.todays.count - h.leftToday)/\(h.todays.count) today")
+                        .font(.system(size: 11)).foregroundStyle(h.leftToday == 0 ? Color.green : Color.secondary)
+                }
+            }
+            let week = Habits.lastDays(7)
+            ForEach(h.habits) { habit in HabitRow(h: h, habit: habit, week: week) }
+            if let e = h.saveError {
+                Text(e).font(.system(size: 11)).foregroundStyle(.orange).transition(.opacity)
+            }
+        }
+        Divider().opacity(0.5)
+        Text("Done").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        let days = tasks.doneDays
+        HStack(spacing: 18) {
+            stat("\(tasks.doneToday)", "done today")
+            stat("\(days.suffix(7).reduce(0) { $0 + $1.count })", "last 7 days")
+            stat("\(Self.streak(days))", Self.streak(days) == 1 ? "day streak" : "days streak")
+        }
+        ContributionGraph(days: days, key: "graphYear.tasks")
+    }
+
+    /// TickTick (and OpenTodo before its first read): tasks, then the habits' own graph.
+    @ViewBuilder private var separate: some View {
             if h.error == nil, tasks.loaded {
                 TaskList(tasks: tasks)
                 Divider().opacity(0.5)
@@ -361,7 +415,6 @@ struct HabitsDetail: View {
             if let e = h.saveError {
                 Text(e).font(.system(size: 11)).foregroundStyle(.orange).transition(.opacity)
             }
-        }
     }
 
     /// Days in a row (up to today, or yesterday while today is still empty) with something done.
@@ -447,46 +500,54 @@ private struct TaskRow: View {
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 9) {
             Button { tasks.complete(task) } label: {
                 Image(systemName: "circle").font(.system(size: 15)).foregroundStyle(taskColor(task.priority))
             }
             .buttonStyle(.plain)
+            .padding(.top, 0.5)
             .help("Complete")
             Button(action: onOpen) {
-                HStack(spacing: 4) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(task.title).font(.system(size: 13)).lineLimit(isOpen ? 3 : 1)
-                        let tags = task.labels.compactMap { tasks.labels[$0] }
-                        if when(task) != nil || !tags.isEmpty {
-                            HStack(spacing: 4) {
-                                if let when = when(task) {
-                                    Text(when).font(.system(size: 10)).foregroundStyle(task.overdue ? .red : .secondary)
-                                        .fixedSize()
-                                }
-                                ForEach(tags, id: \.id) { TagChip(label: $0) }
+                VStack(alignment: .leading, spacing: 2) {
+                    // Two lines, four once open: the row is the title's, nothing sits beside it.
+                    Text(task.title).font(.system(size: 13)).lineLimit(isOpen ? 4 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let tags = task.labels.compactMap { tasks.labels[$0] }
+                    let hasNote = !task.notes.isEmpty && !isOpen
+                    if when(task) != nil || !tags.isEmpty || hasNote {
+                        HStack(spacing: 4) {
+                            if let when = when(task) {
+                                Text(when).font(.system(size: 10)).foregroundStyle(task.overdue ? .red : .secondary)
+                                    .fixedSize()
                             }
-                            .lineLimit(1)
+                            if hasNote {
+                                Image(systemName: "note.text").font(.system(size: 9.5)).foregroundStyle(.secondary)
+                                    .help("Has a note")
+                            }
+                            ForEach(tags, id: \.id) { TagChip(label: $0) }
                         }
+                        .lineLimit(1)
                     }
-                    if !task.notes.isEmpty && !isOpen {
-                        Image(systemName: "note.text").font(.system(size: 10)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(isOpen ? "Close" : (tasks.canEdit ? "Show and edit" : "Show the note"))
-            Spacer(minLength: 8)
-            Button { tasks.delete(task) } label: {
-                Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20).contentShape(Rectangle())
+        }
+        // The trash shows over the row's end on hover, so it takes no width the rest of the time.
+        .overlay(alignment: .topTrailing) {
+            if hover {
+                Button { tasks.delete(task) } label: {
+                    Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(.secondary)
+                        .frame(width: 22, height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(white: 0.16)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Delete")
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .help("Delete")
-            .opacity(hover ? 1 : 0)
-            .disabled(!hover)
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }

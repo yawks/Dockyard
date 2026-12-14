@@ -75,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let habitsReq = OpenTodo.request("GET", "/habits?timezone=" + (OpenTodo.timeZone.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")) else {
                 print("no server address or no token"); exit(0)
             }
+            // Read here: the main thread waits below, so the task can't ask it later.
+            let chosen = ConfigStore.shared.config.openTodoProjects.map { String($0.prefix(8)) }
             let sem = DispatchSemaphore(value: 0)
             Task.detached {
                 func errorText(_ d: Data) -> String {
@@ -88,11 +90,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let shown = OpenTodoTaskList.parse(json ?? [String: Any](), now: Date())
                     print("/tasks", (r as? HTTPURLResponse)?.statusCode ?? 0, "tasks:", raw, "shown:", shown.count,
                           "undated:", shown.filter { $0.due == nil }.count, "overdue:", shown.filter(\.overdue).count, errorText(d))
+                    // Every repeating task, and why the card leaves it out if it does (ids are
+                    // shortened; no titles).
+                    let shownIDs = Set(shown.map(\.id))
+                    for t in (json as? [String: Any])?["tasks"] as? [[String: Any]] ?? [] {
+                        guard let rule = t["recurrence"] as? String, !rule.isEmpty else { continue }
+                        let id = (t["id"] as? String) ?? "?"
+                        let due = t["due"] as? [String: Any]
+                        print("  repeating", id.prefix(8), "rule:", rule,
+                              "due:", (due?["date"] as? String) ?? "none", (due?["time"] as? String) ?? "",
+                              "start:", (t["start"] as? String) ?? "none",
+                              "project:", ((t["project_id"] as? String)?.prefix(8)).map(String.init) ?? "inbox",
+                              "→", shownIDs.contains(id) ? "shown" : OpenTodoTaskList.whyHidden(t, now: Date()))
+                    }
+                    print("  projects chosen in Settings:", chosen.isEmpty ? "all" : chosen.joined(separator: ", "))
                 } catch { print("/tasks failed:", error.localizedDescription) }
                 do {
                     let (d, r) = try await URLSession.shared.data(for: habitsReq)
-                    let count = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["habits"] as? [Any])?.count ?? -1
-                    print("/habits", (r as? HTTPURLResponse)?.statusCode ?? 0, "habits:", count, errorText(d))
+                    let hj = try? JSONSerialization.jsonObject(with: d)
+                    let count = hj.map { OpenTodoHabitList.items($0).count } ?? -1
+                    let keys = (hj as? [String: Any]).map { $0.keys.sorted().joined(separator: ",") } ?? (hj is [Any] ? "a list" : "not JSON")
+                    print("/habits", (r as? HTTPURLResponse)?.statusCode ?? 0, "habits:", count, "answer:", keys, errorText(d))
                 } catch { print("/habits failed:", error.localizedDescription) }
                 sem.signal()
             }

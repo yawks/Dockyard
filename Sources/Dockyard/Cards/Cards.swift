@@ -337,14 +337,19 @@ struct HabitsCard: View {
     var body: some View {
         if let e = model.error, model.habits.isEmpty {
             NoticeCard(symbol: "square.grid.3x3.square", text: e.hasPrefix("Connect ") ? String(e.dropFirst(8)) : e, h: h)
-        } else if model.habits.isEmpty, !tasks.doneDays.isEmpty {
-            // No habits: tasks left to do, and a grid of the tasks completed each day.
+        } else if !tasks.doneDays.isEmpty {
+            // OpenTodo: what's left today (tasks and today's habits), overdue tasks in red,
+            // today's habits under a leaf, and a grid of everything done each day.
             let overdue = tasks.items.filter(\.overdue).count
-            GraphCard(value: "\(tasks.items.count)", label: tasks.items.count == 1 ? "task left" : "tasks left",
-                      days: tasks.doneDays, h: h) {
+            let todays = model.todays
+            GraphCard(value: "\(tasks.items.count + model.leftToday)", label: "left", days: tasks.doneDays, h: h) {
                 if overdue > 0 {
                     Label("\(overdue)", systemImage: "exclamationmark.circle").foregroundStyle(Color.red)
-                } else if tasks.doneToday > 0 {
+                }
+                if !todays.isEmpty {
+                    Label("\(todays.count - model.leftToday)/\(todays.count)", systemImage: "leaf.fill")
+                        .foregroundStyle(model.leftToday == 0 ? CardStyle.green : CardStyle.secondary)
+                } else if overdue == 0, tasks.doneToday > 0 {
                     Label("\(tasks.doneToday)", systemImage: "checkmark").foregroundStyle(CardStyle.green)
                 }
             }
