@@ -10,7 +10,12 @@ import SwiftUI
 
 @MainActor
 final class ScreenTime: ObservableObject {
-    @Published var seconds: [String: Int] = [:]   // bundle ID → seconds today
+    /// Bundle ID → seconds today, as shown. Published once a minute at most: the card shows
+    /// minutes, and every update redraws (and animates) the ring, so publishing on each
+    /// 5-second tick kept the bar busy for nothing.
+    @Published var seconds: [String: Int] = [:]
+    /// The running count, updated every tick; `seconds` follows it when a minute is reached.
+    private var live: [String: Int] = [:]
     private var day = ScreenTime.dayKey()
     private var lastTick = Date()
     private var lastSave = Date.distantPast
@@ -18,7 +23,15 @@ final class ScreenTime: ObservableObject {
     var total: Int { seconds.values.reduce(0, +) }
     var top: [(id: String, seconds: Int)] { seconds.sorted { $0.value > $1.value }.map { ($0.key, $0.value) } }
 
-    init() { seconds = Self.load(day) }
+    init() {
+        live = Self.load(day)
+        seconds = live
+    }
+
+    /// Shows the latest count now (for the mini window, which lists every app).
+    func publish() {
+        if seconds != live { seconds = live }
+    }
 
     func tick() {
         let now = Date()
@@ -29,6 +42,7 @@ final class ScreenTime: ObservableObject {
         if Self.dayKey() != day {   // midnight: start a new day
             save()
             day = Self.dayKey()
+            live = [:]
             seconds = [:]
         }
         let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
@@ -36,7 +50,9 @@ final class ScreenTime: ObservableObject {
         // Only real apps: background agents (permission prompts, menu-bar helpers) don't count.
         if idle < 120, !locked, let front = AppsModel.shared.front, front.activationPolicy == .regular,
            let app = front.bundleIdentifier {
-            seconds[app, default: 0] += min(elapsed, 30)
+            live[app, default: 0] += min(elapsed, 30)
+            // Publish when the total crosses a minute, which is what the card shows.
+            if live.values.reduce(0, +) / 60 != seconds.values.reduce(0, +) / 60 { seconds = live }
         }
         if now.timeIntervalSince(lastSave) >= 60 { save() }
     }
@@ -61,7 +77,7 @@ final class ScreenTime: ObservableObject {
     func save() {
         guard !Demo.isOn else { return }
         lastSave = Date()
-        if let data = try? JSONEncoder().encode(seconds) { try? data.write(to: Self.url(day), options: .atomic) }
+        if let data = try? JSONEncoder().encode(live) { try? data.write(to: Self.url(day), options: .atomic) }
     }
 
     static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .gray]
@@ -115,6 +131,7 @@ struct ScreenTimeDetail: View {
             Text("Counted by Dockyard while it runs (macOS doesn't share its own Screen Time).")
                 .font(.system(size: 10)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
         }
+        .onAppear { st.publish() }   // every app's latest minutes
     }
 }
 

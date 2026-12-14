@@ -89,6 +89,7 @@ final class DockController {
         }
 
         scheduleTimer(0.1)
+        watchEvents()
 
         // The strip windows stay out of: the screen's full width, from 6 pt above the bar
         // (its top padding is 9 pt) down to the bottom, in Accessibility's top-left coordinates.
@@ -240,9 +241,61 @@ final class DockController {
         return false
     }
 
-    /// 10 times a second while something needs a quick answer (the pointer near the bar, a
-    /// mini window open, a drag, or the bar hidden and waiting for the pointer at the screen
-    /// edge); twice a second otherwise, so an idle bar doesn't keep waking the Mac.
+    // MARK: Events instead of polling
+
+    private var mouseMonitors: [Any] = []
+    private var lastMouseTick = Date.distantPast
+    private var coverCheckPending = false
+
+    /// The pointer's moves, app and Space switches and mouse-ups drive the bar: a hidden bar
+    /// learns the pointer reached the screen edge from the move itself, and the costly "is a
+    /// window over the bar?" check runs when a window may have changed (an app came to the
+    /// front, a Space changed, a window was dragged, resized or zoomed) rather than several
+    /// times a second. Watching the pointer's moves needs no permission; when it stays
+    /// still, nothing runs.
+    private func watchEvents() {
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
+        let handle: (NSEvent) -> Void = { [weak self] event in
+            let up = event.type == .leftMouseUp
+            Task { @MainActor in self?.mouseEvent(isUp: up) }
+        }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handle) { mouseMonitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { handle($0); return $0 }) { mouseMonitors.append(m) }
+
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.checkCoverSoon(after: 0.25) }
+            }
+        }
+    }
+
+    /// At most 30 times a second while the pointer moves.
+    private func mouseEvent(isUp: Bool) {
+        if isUp { checkCoverSoon(after: 0.3) }
+        guard Date().timeIntervalSince(lastMouseTick) >= 1.0 / 30 else { return }
+        lastMouseTick = Date()
+        tickAutohide()
+    }
+
+    /// Re-checks whether a window covers the bar a moment after something changed (an app
+    /// switch, the end of a window drag), once even if several things change at once.
+    private func checkCoverSoon(after delay: TimeInterval) {
+        guard ConfigStore.shared.config.hideWhenCovered, !coverCheckPending else { return }
+        coverCheckPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.coverCheckPending = false
+                self.lastCoverCheck = .distantPast
+                self.tickAutohide()
+            }
+        }
+    }
+
+    /// 10 times a second only while something needs a quick, time-based answer (a mini window
+    /// open, a drag, or the shown bar counting down before it auto-hides); otherwise once a
+    /// second, as a safety net: the pointer and window changes arrive as events.
     private func scheduleTimer(_ interval: TimeInterval) {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
@@ -253,18 +306,20 @@ final class DockController {
 
     private var needsQuickTimer: Bool {
         let state = DockUIState.shared
-        return isHidden || state.pointerNear || state.popoverOpen || state.dragging || ConfigStore.shared.config.autohide
+        return state.popoverOpen || state.dragging || (!isHidden && ConfigStore.shared.config.autohide)
     }
 
     private func tickAutohide() {
         defer {
-            let want: TimeInterval = needsQuickTimer ? 0.1 : 0.5
+            let want: TimeInterval = needsQuickTimer ? 0.1 : 1
             if timer?.timeInterval != want { scheduleTimer(want) }
         }
         tickPointer()
         guard !manuallyHidden else { return }
         let config = ConfigStore.shared.config
-        if config.hideWhenCovered, Date().timeIntervalSince(lastCoverCheck) > 0.4 {
+        // Windows changing arrive as events (checkCoverSoon); this only catches what they
+        // miss, like a window resized from the keyboard.
+        if config.hideWhenCovered, Date().timeIntervalSince(lastCoverCheck) > 2 {
             lastCoverCheck = Date()
             covered = activeWindowCoversBar()
         }
