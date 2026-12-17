@@ -15,12 +15,29 @@ enum SystemDock {
     }
 
     /// Mission Control always shows Apple's Dock, hidden or not, so Dockyard also makes it
-    /// as small as it goes and moves it to the left edge, out of the bar's way. These keys
-    /// are saved first and put back on quit.
+    /// as small as it goes, and puts it at the bottom (where minimised windows then fly,
+    /// towards the bar) or at the left edge (out of the bar's way in Mission Control), as
+    /// set in Settings. These keys are saved first and put back on quit.
     private static let tuckedKey = "systemDockTucked"
-    private static let tuckSettings: [(key: String, type: String, value: String)] = [
-        ("tilesize", "-int", "16"), ("orientation", "-string", "left"), ("magnification", "-bool", "false"),
-    ]
+    private static var edge: String {
+        UserDefaults.standard.object(forKey: edgeKey) as? Bool ?? true ? "bottom" : "left"
+    }
+    /// Mirrors `DockConfig.hiddenDockAtBottom` here, where the config isn't reachable.
+    static let edgeKey = "systemDockAtBottom"
+    private static var tuckSettings: [(key: String, type: String, value: String)] {
+        [("tilesize", "-int", "16"), ("orientation", "-string", edge), ("magnification", "-bool", "false")]
+    }
+
+    /// Moves the hidden Dock to the chosen edge now, if Dockyard is hiding it.
+    static func setEdge(bottom: Bool) {
+        UserDefaults.standard.set(bottom, forKey: edgeKey)
+        let want = bottom ? "bottom" : "left"
+        let now = CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String
+        // Restarting the Dock flashes the screen edge: only when it isn't there already.
+        guard !Sandbox.isOn, UserDefaults.standard.bool(forKey: tuckedKey), now != want else { return }
+        run("/usr/bin/defaults", ["write", "com.apple.dock", "orientation", "-string", want])
+        run("/usr/bin/killall", ["Dock"])
+    }
     private static func prevKey(_ key: String) -> String { "systemDockPrevious-\(key)" }
 
     static func hide() {

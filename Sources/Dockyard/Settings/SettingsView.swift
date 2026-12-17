@@ -96,6 +96,20 @@ private struct GeneralSettings: View {
                 ))
                 .disabled(Sandbox.isOn)
                 if Sandbox.isOn { Text(Sandbox.disabledNote).font(.caption).foregroundStyle(.orange) }
+                if store.config.hideSystemDock {
+                    Picker("Hidden Dock sits", selection: Binding(
+                        get: { store.config.hiddenDockAtBottom },
+                        set: { bottom in
+                            store.config.hiddenDockAtBottom = bottom
+                            SystemDock.setEdge(bottom: bottom)
+                        })) {
+                        Text("At the bottom").tag(true)
+                        Text("At the left edge").tag(false)
+                    }
+                    .disabled(Sandbox.isOn)
+                    Text("macOS sends minimised windows to its own Dock, even hidden. At the bottom they fly down towards Dockyard; at the left edge they fly left, but Mission Control (which always shows the Dock) keeps it away from the bar.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text("Dockyard first saves a backup of your Dock settings. It then sets the macOS Dock to auto-hide with a very long delay, and puts your setting back when you quit. If Dockyard ever crashes, use “Restore macOS Dock” in its menu bar icon, or run scripts/reset.sh --restore-dock.")
                     .font(.caption).foregroundStyle(.secondary)
                 if systemDockHidden && !store.config.hideSystemDock {

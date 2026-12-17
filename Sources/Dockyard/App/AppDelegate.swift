@@ -136,7 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !Demo.isOn { setupStatusItem() }
 
         if config.config.hideSystemDock && !Demo.isOn {
+            UserDefaults.standard.set(config.config.hiddenDockAtBottom, forKey: SystemDock.edgeKey)
             SystemDock.hide()
+            SystemDock.setEdge(bottom: config.config.hiddenDockAtBottom)
         }
         if config.isFirstLaunch {
             SettingsWindowController.shared.show()

@@ -79,6 +79,10 @@ struct DockConfig: Codable, Equatable {
     var keepWindowsAboveBar = true
     var showRunningApps = true
     var hideSystemDock = false
+    /// Where the hidden macOS Dock sits: at the bottom (minimised windows fly down towards
+    /// the bar, since macOS always aims them at its own Dock) or at the left edge (out of
+    /// the bar's way in Mission Control, which always shows it).
+    var hiddenDockAtBottom = true
     /// Show Dockyard's icon in the menu bar. Without it, Settings is in the bar's right-click
     /// menu, or opens when you open Dockyard again (from Applications or Spotlight).
     var showMenuBarIcon = true
