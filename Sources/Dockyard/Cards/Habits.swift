@@ -475,6 +475,12 @@ private struct TaskList: View {
             .buttonStyle(.plain)
             .help(showAll ? "Show the first \(shown) tasks only" : "Show every task")
         }
+        // Done today: struck through until hidden for the day.
+        ForEach(tasks.visibleDone) { task in
+            DoneTaskRow(tasks: tasks, task: task)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+        }
+        if OpenTodo.isOn { UpcomingSection(tasks: tasks) }
         AddTaskRow(tasks: tasks)
         if let gone = tasks.deleted {
             HStack(spacing: 6) {
@@ -554,26 +560,290 @@ private struct TaskRow: View {
         .animation(.easeOut(duration: 0.12), value: hover)
     }
 
-    /// "Overdue · 8 Dec", a time, or "Today"; nothing for an undated task.
+    /// "Overdue · 8 Dec", a time or "Today", and for later days "Tomorrow", a weekday this
+    /// week or a date ("Mon 4 Jan"), with the time when there is one; nothing when undated.
     private func when(_ task: TickTickTask) -> String? {
         guard let due = task.due else { return nil }
         if task.overdue { return "Overdue · " + due.formatted(.dateTime.day().month(.abbreviated)) }
-        return task.allDay ? "Today" : due.formatted(date: .omitted, time: .shortened)
+        let cal = Calendar.current
+        let time = due.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(due) { return task.allDay ? "Today" : time }
+        let at = task.allDay ? "" : " · " + time
+        if cal.isDateInTomorrow(due) { return "Tomorrow" + at }
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: due)).day ?? 0
+        let day = days < 7 ? due.formatted(.dateTime.weekday(.wide))
+                           : due.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        return day + at
     }
 
+}
+
+/// "Upcoming ⌄": OpenTodo's tasks for later days by date, then the undated ones, in a list
+/// that scrolls inside the mini window once it's taller than `maxHeight`. Rows work like
+/// today's: complete, open to read and edit, delete.
+private struct UpcomingSection: View {
+    @ObservedObject var tasks: TickTickTasks
+    /// Stays open or closed from one mini window to the next.
+    @AppStorage("tasks.upcomingOpen") private var expanded = false
+    @State private var open: String?
+    @State private var contentHeight: CGFloat = 0
+    private let maxHeight: CGFloat = 260
+
+    var body: some View {
+        let list = tasks.upcoming
+        HStack {
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(list.isEmpty ? "Upcoming" : "Upcoming · \(list.count)")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
+                }
+            }
+            .buttonStyle(.link).font(.system(size: 11))
+            .help(expanded ? "Hide the tasks for later days" : "Show the tasks for later days and the ones without a date")
+            Spacer()
+        }
+        if expanded {
+            if list.isEmpty {
+                Text("Nothing planned.").font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, task in
+                            if task.due == nil, i == 0 || list[i - 1].due != nil {
+                                Text("No date").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                                    .padding(.top, i == 0 ? 0 : 4)
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                TaskRow(tasks: tasks, task: task, isOpen: open == task.id) {
+                                    withAnimation(.easeOut(duration: 0.15)) { open = open == task.id ? nil : task.id }
+                                }
+                                if open == task.id {
+                                    TaskEditor(tasks: tasks, task: task) {
+                                        withAnimation(.easeOut(duration: 0.15)) { open = nil }
+                                    }
+                                    .transition(.opacity)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.trailing, 8)   // room for the scroller
+                    .padding(.vertical, 2)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: UpcomingHeightKey.self, value: g.size.height)
+                    })
+                }
+                // As tall as the list, up to maxHeight; then it scrolls.
+                .frame(height: min(max(contentHeight, 20), maxHeight))
+                .onPreferenceChange(UpcomingHeightKey.self) { contentHeight = $0 }
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+private struct UpcomingHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A task done today: a filled check (click to reopen it), the title struck through, when it
+/// was done, and on hover an icon that hides it until tomorrow.
+private struct DoneTaskRow: View {
+    @ObservedObject var tasks: TickTickTasks
+    let task: TickTickTask
+    @State private var hover = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Button { tasks.reopen(task) } label: {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 15))
+                    .foregroundStyle(task.priority == 0 ? Color.green : taskColor(task.priority))
+                    .opacity(0.75)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 0.5)
+            .disabled(task.isOccurrence)
+            .help(task.isOccurrence ? "Done" : "Reopen")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title).font(.system(size: 13)).lineLimit(2)
+                    .strikethrough(true, color: .secondary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let at = task.doneAt {
+                    Text("Done · " + at.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(alignment: .topTrailing) {
+            if hover {
+                Button { tasks.dismiss(task) } label: {
+                    Image(systemName: "eye.slash").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .frame(width: 22, height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.adaptive(dark: 0.16, light: 0.97)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Hide until tomorrow")
+                .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
+    }
 }
 
 /// An OpenTodo label in its own colour: a tinted capsule with the name.
 private struct TagChip: View {
     let label: OpenTodoLabel
+    /// In the pickers: a little × to say a click takes it off.
+    var removable = false
     var body: some View {
         let color = Color(hex: label.color) ?? .secondary
-        Text(label.name)
-            .font(.system(size: 9.5, weight: .medium))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Capsule().fill(color.opacity(0.18)))
-            .layoutPriority(-1)
+        HStack(spacing: 2) {
+            Text(label.name)
+            if removable { Image(systemName: "xmark").font(.system(size: 6.5, weight: .heavy)).opacity(0.7) }
+        }
+        .font(.system(size: 9.5, weight: .medium))
+        .foregroundStyle(color)
+        .padding(.horizontal, 5).padding(.vertical, 1)
+        .background(Capsule().fill(color.opacity(0.18)))
+        .layoutPriority(-1)
+    }
+}
+
+/// The project a task goes in: a small capsule (tray for the Inbox, folder for a project)
+/// that opens a menu of the Inbox and every project, sub-projects indented.
+private struct ProjectMenu: View {
+    @ObservedObject var tasks: TickTickTasks
+    @Binding var selection: String?
+
+    var body: some View {
+        let chosen = tasks.projects.first { $0.id == selection }
+        Menu {
+            item("Inbox", id: nil, icon: Image(systemName: "tray"))
+            if !tasks.projects.isEmpty { Divider() }
+            ForEach(tasks.projects) { p in
+                item(String(repeating: "    ", count: p.depth) + p.name, id: p.id,
+                     icon: Image(nsImage: Self.dot(NSColor(p.swiftColor))))
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let chosen {
+                    Circle().fill(chosen.swiftColor).frame(width: 7, height: 7)
+                } else {
+                    Image(systemName: "tray")
+                }
+                Text(tasks.projectName(selection)).lineLimit(1)
+            }
+            .font(.system(size: 10.5, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(Capsule().fill(Color.ink.opacity(0.08)))
+        .help("Project")
+        .onAppear { if tasks.projects.isEmpty { tasks.refreshProjects() } }
+    }
+
+    /// A menu line: the project's colour dot and name, ticked when it's the chosen one.
+    private func item(_ name: String, id: String?, icon: Image) -> some View {
+        Toggle(isOn: Binding(get: { selection == id }, set: { _ in selection = id })) {
+            Label { Text(name) } icon: { icon }
+        }
+    }
+
+    /// A coloured dot as a non-template image: a menu shows template images in black and white.
+    private static var dots: [String: NSImage] = [:]
+    private static func dot(_ color: NSColor) -> NSImage {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        let key = String(format: "%.3f-%.3f-%.3f", rgb.redComponent, rgb.greenComponent, rgb.blueComponent)
+        if let cached = dots[key] { return cached }
+        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            rgb.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+            return true
+        }
+        image.isTemplate = false
+        dots[key] = image
+        return image
+    }
+}
+
+/// The task's tags: the chosen ones in their colours (click one to take it off), and a
+/// small "Tags" capsule that unfolds a palette of the others (click to add).
+private struct TagPicker: View {
+    @ObservedObject var tasks: TickTickTasks
+    @Binding var selection: [String]
+    @State private var picking = false
+
+    var body: some View {
+        let all = tasks.labelList
+        let rest = all.filter { !selection.contains($0.id) }
+        VStack(alignment: .leading, spacing: 5) {
+            FlowLayout(spacing: 4) {
+                ForEach(selection.compactMap { tasks.labels[$0] }, id: \.id) { l in
+                    Button { withAnimation(.easeOut(duration: 0.15)) { selection.removeAll { $0 == l.id } } } label: {
+                        TagChip(label: l, removable: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove \(l.name)")
+                }
+                if !rest.isEmpty || picking {
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { picking.toggle() } } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: picking ? "chevron.up" : "tag").font(.system(size: 8.5, weight: .semibold))
+                            if selection.isEmpty || picking { Text(picking ? "Done" : "Tags") }
+                        }
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(Capsule().strokeBorder(Color.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(picking ? "Close the tags" : "Add tags")
+                }
+            }
+            if picking {
+                if rest.isEmpty {
+                    Text(all.isEmpty ? "No labels in OpenTodo yet." : "Every tag is on.")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                } else {
+                    FlowLayout(spacing: 4) {
+                        ForEach(rest, id: \.id) { l in
+                            Button { withAnimation(.easeOut(duration: 0.15)) { selection.append(l.id) } } label: {
+                                TagChip(label: l).opacity(0.8)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Add \(l.name)")
+                        }
+                    }
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.ink.opacity(0.05)))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+    }
+}
+
+/// Project and tags on one line (OpenTodo only), for adding and editing a task.
+private struct ProjectAndTags: View {
+    @ObservedObject var tasks: TickTickTasks
+    @Binding var project: String?
+    @Binding var labels: [String]
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            ProjectMenu(tasks: tasks, selection: $project)
+            TagPicker(tasks: tasks, selection: $labels)
+                .padding(.top, 2)
+        }
     }
 }
 
@@ -588,6 +858,8 @@ private struct TaskEditor: View {
     @State private var hasDate = false
     @State private var hasTime = false
     @State private var date = Date()
+    @State private var project: String?
+    @State private var labels: [String] = []
 
     var body: some View {
         if editing {
@@ -606,6 +878,7 @@ private struct TaskEditor: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                ProjectAndTags(tasks: tasks, project: $project, labels: $labels)
                 HStack(spacing: 4) {
                     chip("Today") { setDay(0) }
                     chip("Tomorrow") { setDay(1) }
@@ -626,7 +899,8 @@ private struct TaskEditor: View {
                     Button("Cancel") { finish() }.keyboardShortcut(.cancelAction)
                     Spacer()
                     Button("Save") {
-                        tasks.update(task, title: title, notes: notes, due: hasDate ? date : nil, allDay: !hasTime)
+                        tasks.update(task, title: title, notes: notes, due: hasDate ? date : nil, allDay: !hasTime,
+                                     project: project, labels: labels)
                         finish()
                     }
                     .keyboardShortcut(.defaultAction)
@@ -686,6 +960,8 @@ private struct TaskEditor: View {
         hasDate = task.due != nil
         hasTime = task.due != nil && !task.allDay
         date = task.due ?? Calendar.current.startOfDay(for: Date())
+        project = task.projectId == "inbox" ? nil : task.projectId
+        labels = task.labels
         editing = true
     }
 
@@ -788,13 +1064,18 @@ private struct AddTaskRow: View {
     @State private var text = ""
     /// TickTick's 5 high, 3 medium, 1 low, or 0 none.
     @State private var priority = 0
+    /// OpenTodo: where it goes (nil: the Inbox) and its tags. They stay for the next task
+    /// while the box is open, for adding several alike.
+    @State private var project: String?
+    @State private var labels: [String] = []
     @FocusState private var focused: Bool
 
     var body: some View {
         if open {
+          VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: "plus.circle").font(.system(size: 15)).foregroundStyle(taskColor(priority))
-                TextField("New task in \(tasks.addTarget.name)", text: $text)
+                TextField(tasks.canEdit ? "New task" : "New task in \(tasks.addTarget.name)", text: $text)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($focused)
@@ -820,7 +1101,18 @@ private struct AddTaskRow: View {
                     }
                 }
             }
+            if tasks.canEdit {
+                ProjectAndTags(tasks: tasks, project: $project, labels: $labels)
+                    .padding(.leading, 25)
+                    // Back to the title after picking, to type the next task.
+                    .onChange(of: project) { _, _ in focused = true }
+                    .onChange(of: labels) { _, _ in focused = true }
+            }
+          }
             .onAppear {
+                // The project the card is filtered on, else the Inbox.
+                project = tasks.addTarget.id
+                labels = []
                 CardPopover.shared.beginEditing()
                 DispatchQueue.main.async { focused = true }
             }
@@ -841,7 +1133,9 @@ private struct AddTaskRow: View {
         text = ""
         priority = 0
         focused = true
-        tasks.add(title, priority: level) { back in
+        // A new OpenTodo task has no date, so it lands under Upcoming: open it to show the task.
+        if OpenTodo.isOn { UserDefaults.standard.set(true, forKey: "tasks.upcomingOpen") }
+        tasks.add(title, priority: level, project: project, labels: labels) { back in
             if text.isEmpty { text = back; priority = level }
         }
     }

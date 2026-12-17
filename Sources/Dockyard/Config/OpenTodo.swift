@@ -108,6 +108,32 @@ enum OpenTodoTaskList {
         return TickTickTaskList.sorted(tasks, now: now)
     }
 
+    /// The card's two lists: `now` (overdue and today's tasks) and `upcoming` (tasks for a
+    /// later day by date, then the undated ones by priority and OpenTodo's order). Deferred
+    /// tasks go to upcoming; parked (someday) ones and shown habits are left out.
+    static func split(_ json: Any, now: Date, shownHabits: Set<String> = []) -> (now: [TickTickTask], upcoming: [TickTickTask]) {
+        let list = (json as? [String: Any])?["tasks"] as? [[String: Any]] ?? (json as? [[String: Any]] ?? [])
+        let cal = Calendar.current
+        let endOfDay = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+        let today = OpenTodo.day(now)
+        var current: [TickTickTask] = [], later: [TickTickTask] = [], undated: [TickTickTask] = []
+        for t in list {
+            guard isNull(t["completed_at"]), isNull(t["deleted_at"]),
+                  !(t["habit"] as? Bool == true && shownHabits.contains(t["id"] as? String ?? "")),
+                  t["skipped"] as? Bool != true, (t["start"] as? String) != "someday",
+                  let entry = task(t) else { continue }
+            let deferred = (t["start"] as? String).map { $0.count == 10 && $0 > today } ?? false
+            if let due = entry.due {
+                if due >= endOfDay || deferred { later.append(entry) } else { current.append(entry) }
+            } else {
+                undated.append(entry)
+            }
+        }
+        later.sort { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }
+        undated.sort { $0.priority != $1.priority ? $0.priority > $1.priority : $0.order < $1.order }
+        return (TickTickTaskList.sorted(current, now: now), later + undated)
+    }
+
     /// Why `parse` leaves a task out, for `--opentodo-check`.
     static func whyHidden(_ t: [String: Any], now: Date) -> String {
         if !isNull(t["completed_at"]) { return "hidden: completed" }
@@ -134,6 +160,27 @@ enum OpenTodoTaskList {
                             order: Int(max(min(position, Double(Int.max / 2)), Double(Int.min / 2))),
                             notes: (t["description"] as? String) ?? "",
                             labels: (t["labels"] as? [String]) ?? [])
+    }
+
+    /// Tasks completed today, oldest first, from the answer to `completed_after`: not skipped,
+    /// not deleted, and not habit check-ins (they show under Habits).
+    static func completedToday(_ json: Any, projects: Set<String> = [], habits: Set<String> = [], now: Date) -> [TickTickTask] {
+        let list = (json as? [String: Any])?["tasks"] as? [[String: Any]] ?? []
+        let start = Calendar.current.startOfDay(for: now)
+        return list.compactMap { t -> TickTickTask? in
+            guard t["skipped"] as? Bool != true, isNull(t["deleted_at"]), t["habit"] as? Bool != true,
+                  let ms = (t["completed_at"] as? NSNumber)?.doubleValue else { return nil }
+            let at = Date(timeIntervalSince1970: ms / 1000)
+            guard at >= start else { return nil }
+            let series = t["series_id"] as? String
+            if let series, habits.contains(series) { return nil }
+            if !projects.isEmpty, !projects.contains(t["project_id"] as? String ?? "inbox") { return nil }
+            guard var entry = task(t) else { return nil }
+            entry.doneAt = at
+            entry.isOccurrence = series != nil
+            return entry
+        }
+        .sorted { ($0.doneAt ?? .distantPast) < ($1.doneAt ?? .distantPast) }
     }
 
     /// Tasks completed on each local day, from the answer to `completed_after`. Skipped habit
@@ -175,6 +222,23 @@ struct OpenTodoProject: Identifiable, Equatable {
     let name: String
     /// How deep it sits under other projects (0 at the top), for indenting.
     let depth: Int
+    /// Its colour as OpenTodo stores it (a CSS colour), or nil.
+    var color: String? = nil
+
+    /// The project's colour for drawing, grey when it has none.
+    var swiftColor: Color { OpenTodoProject.cssColor(color) ?? .gray }
+
+    /// "#RRGGBB" (or "#RGB"), or a few common CSS colour names.
+    static func cssColor(_ css: String?) -> Color? {
+        guard var s = css?.trimmingCharacters(in: .whitespaces).lowercased(), !s.isEmpty else { return nil }
+        if s.hasPrefix("#"), s.count == 4 { s = "#" + s.dropFirst().map { "\($0)\($0)" }.joined() }
+        if s.hasPrefix("#"), s.count == 9 { s = String(s.prefix(7)) }   // #RRGGBBAA
+        if let c = Color(hex: s) { return c }
+        let names: [String: Color] = ["red": .red, "orange": .orange, "yellow": .yellow, "green": .green, "teal": .teal,
+                                      "cyan": .cyan, "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink,
+                                      "brown": .brown, "gray": .gray, "grey": .gray, "black": .black, "white": .white]
+        return names[s]
+    }
 
     /// Live, unarchived projects in OpenTodo's order, each followed by its sub-projects.
     static func parse(_ json: Any) -> [OpenTodoProject] {
@@ -195,7 +259,8 @@ struct OpenTodoProject: Identifiable, Equatable {
             for p in children(of: parent) {
                 guard let id = p["id"] as? String, !out.contains(where: { $0.id == id }) else { continue }
                 let name = (p["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                out.append(OpenTodoProject(id: id, name: name.isEmpty ? "Untitled" : name, depth: depth))
+                out.append(OpenTodoProject(id: id, name: name.isEmpty ? "Untitled" : name, depth: depth,
+                                           color: p["color"] as? String))
                 if depth < 8 { walk(id, depth + 1) }
             }
         }

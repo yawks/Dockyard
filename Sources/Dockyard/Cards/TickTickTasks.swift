@@ -6,6 +6,9 @@ import SwiftUI
 @MainActor
 final class TickTickTasks: ObservableObject {
     @Published private(set) var items: [TickTickTask] = []
+    /// OpenTodo: tasks for a later day, then the undated ones (shown under "Upcoming").
+    /// TickTick keeps its undated tasks in `items` and has nothing here.
+    @Published private(set) var upcoming: [TickTickTask] = []
     /// Shown for a few seconds under the list when completing a task fails.
     @Published var saveError: String?
     @Published private(set) var loaded = false
@@ -31,7 +34,7 @@ final class TickTickTasks: ObservableObject {
         lastFetch = Date()
         if service != ConfigStore.shared.config.taskService {
             service = ConfigStore.shared.config.taskService
-            items = []; loaded = false; doneDays = []; labels = [:]
+            items = []; upcoming = []; loaded = false; doneDays = []; labels = [:]; doneTodayItems = []
         }
         if OpenTodo.isOn { refreshOpenTodo(); return }
         guard let token = Keychain.get(.ticktick) else { items = []; return }
@@ -80,18 +83,22 @@ final class TickTickTasks: ObservableObject {
         }
         let name = OpenTodo.serviceName
         completing.insert(task.id)
-        let index = items.firstIndex(of: task)
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { items.removeAll { $0.id == task.id } }
+        unplace(task)
         Task {
             let req = request
             let status = ((try? await URLSession.shared.data(for: req))?.1 as? HTTPURLResponse)?.statusCode ?? 0
             completing.remove(task.id)
             if (200..<300).contains(status) {
                 lastFetch = Date().addingTimeInterval(-5 * 60 + 20)   // re-read soon, not on every click
-            } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    items.insert(task, at: min(index ?? 0, items.count))
+                if OpenTodo.isOn {
+                    // It stays in view, struck through, until the next read brings OpenTodo's own record.
+                    var done = task
+                    done.doneAt = Date()
+                    done.isOccurrence = true   // a repeating task's record has another id; don't reopen this copy
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { doneTodayItems.append(done) }
                 }
+            } else {
+                place(task)
                 flash(status == 0 ? "\(name) offline: not completed" : "\(name) refused (\(status))")
             }
         }
@@ -100,12 +107,15 @@ final class TickTickTasks: ObservableObject {
     /// Adds an undated task to the Inbox, with TickTick's importance (1 low, 3 medium, 5 high,
     /// 0 none). Its row shows at once; if TickTick can't be reached or refuses, the row goes
     /// and `onFail` gets the text back so it isn't lost.
-    func add(_ title: String, priority: Int = 0, onFail: @escaping (String) -> Void) {
+    /// With OpenTodo, `project` (nil: the Inbox) and `labels` (ids) go with it.
+    func add(_ title: String, priority: Int = 0, project: String? = nil, labels: [String] = [],
+             onFail: @escaping (String) -> Void) {
         guard let body = TickTickTaskList.newTaskBody(title: title, priority: priority, tasks: items),
-              let clean = body["title"] as? String, let project = body["projectId"] as? String else { return }
+              let clean = body["title"] as? String, let tickProject = body["projectId"] as? String else { return }
         // First among the undated tasks with no priority, as TickTick puts new ones at the top.
-        let temp = TickTickTask(id: "new-\(UUID().uuidString)", projectId: project, title: clean, due: nil,
-                                priority: body["priority"] as? Int ?? 0, order: (items.map(\.order).min() ?? 0) - 1)
+        let temp = TickTickTask(id: "new-\(UUID().uuidString)", projectId: OpenTodo.isOn ? (project ?? "inbox") : tickProject,
+                                title: clean, due: nil, priority: body["priority"] as? Int ?? 0,
+                                order: ((items + upcoming).map(\.order).min() ?? 0) - 1, labels: OpenTodo.isOn ? labels : [])
         place(temp)
         guard !Demo.isOn else { return }
         if OpenTodo.isOn { addOpenTodo(temp, priority: priority, onFail: onFail); return }
@@ -207,9 +217,27 @@ final class TickTickTasks: ObservableObject {
     /// Where "Add a task" puts a new task: the Inbox, unless only projects without the Inbox
     /// are shown, then the first of those.
     var addTarget: (id: String?, name: String) {
+        // When the card shows chosen projects, the first of them; otherwise the Inbox.
         let chosen = ConfigStore.shared.config.openTodoProjects
-        guard OpenTodo.isOn, !chosen.isEmpty, !chosen.contains("inbox"), let first = chosen.first else { return (nil, "Inbox") }
-        return (first, projects.first { $0.id == first }?.name ?? "project")
+        guard OpenTodo.isOn, let first = chosen.first(where: { $0 != "inbox" }) else { return (nil, "Inbox") }
+        return (first, projectName(first))
+    }
+
+    /// A project's name; nil (or "inbox") is the Inbox.
+    func projectName(_ id: String?) -> String {
+        guard let id, id != "inbox" else { return "Inbox" }
+        return projects.first { $0.id == id }?.name ?? "Project"
+    }
+
+    /// Every label, by name, for the tag picker.
+    var labelList: [OpenTodoLabel] {
+        labels.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Whether the projects chosen in Settings let a task in this project show.
+    private func shownProject(_ projectId: String) -> Bool {
+        let chosen = chosenProjects
+        return chosen.isEmpty || chosen.contains(projectId)
     }
 
     /// OpenTodo's labels by id, for the coloured tags on task rows.
@@ -237,16 +265,61 @@ final class TickTickTasks: ObservableObject {
         }
     }
 
+    /// OpenTodo tasks completed today, shown struck through under the open ones.
+    @Published private(set) var doneTodayItems: [TickTickTask] = []
+    /// Done tasks hidden for the day ("Hide until tomorrow"), by id. Kept in the user
+    /// defaults with the day they belong to, so tomorrow starts clean.
+    @Published private(set) var dismissed: Set<String> = TickTickTasks.loadDismissed()
+    /// Done today and not hidden.
+    var visibleDone: [TickTickTask] { doneTodayItems.filter { !dismissed.contains($0.id) } }
+
+    private static let dismissedKey = "openTodo.dismissedDone"
+
+    private static func loadDismissed() -> Set<String> {
+        guard let saved = UserDefaults.standard.dictionary(forKey: dismissedKey),
+              saved["day"] as? String == OpenTodo.day(Date()) else { return [] }
+        return Set(saved["ids"] as? [String] ?? [])
+    }
+
+    /// Hides a done task until tomorrow.
+    func dismiss(_ task: TickTickTask) {
+        if (UserDefaults.standard.dictionary(forKey: Self.dismissedKey)?["day"] as? String) != OpenTodo.day(Date()) { dismissed = [] }
+        withAnimation(.easeOut(duration: 0.2)) { _ = dismissed.insert(task.id) }
+        UserDefaults.standard.set(["day": OpenTodo.day(Date()), "ids": Array(dismissed)], forKey: Self.dismissedKey)
+    }
+
+    /// Reopens a task completed by mistake (not an occurrence of a repeating task).
+    func reopen(_ task: TickTickTask) {
+        guard canEdit, !task.isOccurrence,
+              let request = OpenTodo.request("PATCH", "/tasks/\(task.id)", body: ["completed_at": NSNull()]) else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { doneTodayItems.removeAll { $0.id == task.id } }
+        var open = task
+        open.doneAt = nil
+        place(open)
+        Task {
+            let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(status) {
+                lastFetch = Date().addingTimeInterval(-5 * 60 + 20)
+            } else {
+                unplace(open)
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { doneTodayItems.append(task) }
+                flash(status == 0 ? "OpenTodo offline: not reopened" : "OpenTodo refused (\(status)): not reopened")
+            }
+        }
+    }
+
     /// Only OpenTodo tasks can be edited from the card for now.
     var canEdit: Bool { OpenTodo.isOn && !Demo.isOn }
 
     /// Changes a task's title, note and date. The row changes at once (and leaves the list
     /// when it moves to a later day); if OpenTodo refuses, it comes back as it was.
-    func update(_ task: TickTickTask, title: String, notes: String, due: Date?, allDay: Bool) {
+    func update(_ task: TickTickTask, title: String, notes: String, due: Date?, allDay: Bool,
+                project: String?, labels: [String]) {
         guard canEdit, !task.id.hasPrefix("new-") else { return }
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        var body: [String: Any] = ["title": clean, "description": notes]
+        var body: [String: Any] = ["title": clean, "description": notes,
+                                   "project_id": project.map { $0 as Any } ?? NSNull(), "labels": labels]
         if let due {
             var d: [String: Any] = ["date": OpenTodo.day(due)]
             if !allDay {
@@ -258,11 +331,12 @@ final class TickTickTasks: ObservableObject {
             body["due"] = NSNull()
         }
         guard let request = OpenTodo.request("PATCH", "/tasks/\(task.id)", body: body) else { return }
-        let changed = TickTickTask(id: task.id, projectId: task.projectId, title: clean, due: due, allDay: due == nil ? false : allDay,
-                                   priority: task.priority, order: task.order, notes: notes, labels: task.labels)
-        let endOfDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
+        let changed = TickTickTask(id: task.id, projectId: project ?? "inbox", title: clean, due: due,
+                                   allDay: due == nil ? false : allDay, priority: task.priority, order: task.order,
+                                   notes: notes, labels: labels)
         unplace(task)
-        if (changed.due ?? .distantPast) < endOfDay { place(changed) }
+        // To the list its new date belongs to; moved to a project the card doesn't show, it goes.
+        if shownProject(changed.projectId) { place(changed) }
         Task {
             let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(status) {
@@ -285,6 +359,14 @@ final class TickTickTasks: ObservableObject {
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try? JSONSerialization.jsonObject(with: data), OpenTodo.isOn else { return }
             let perDay = OpenTodoTaskList.completedPerDay(json, projects: chosenProjects)
+            let done = OpenTodoTaskList.completedToday(json, projects: chosenProjects,
+                                                       habits: Set(Cards.shared.habits.habits.map(\.id)), now: Date())
+            if done != doneTodayItems {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { doneTodayItems = done }
+            }
+            if (UserDefaults.standard.dictionary(forKey: Self.dismissedKey)?["day"] as? String) != OpenTodo.day(Date()), !dismissed.isEmpty {
+                dismissed = []   // a new day
+            }
             doneDays = days.map { date in
                 let n = perDay[Habits.stamp(date)] ?? 0
                 let level = n == 0 ? 0 : n == 1 ? 1 : n <= 3 ? 2 : n <= 5 ? 3 : 4
@@ -308,13 +390,16 @@ final class TickTickTasks: ObservableObject {
                 refreshLabels()
                 if projects.isEmpty { refreshProjects() }
                 let chosen = chosenProjects
-                let list = OpenTodoTaskList.parse(try JSONSerialization.jsonObject(with: data), now: Date(),
-                                                  shownHabits: Set(Cards.shared.habits.habits.map(\.id)))
-                    .filter { chosen.isEmpty || chosen.contains($0.projectId) }
+                let lists = OpenTodoTaskList.split(try JSONSerialization.jsonObject(with: data), now: Date(),
+                                                   shownHabits: Set(Cards.shared.habits.habits.map(\.id)))
+                let keep: (TickTickTask) -> Bool = { t in
+                    (chosen.isEmpty || chosen.contains(t.projectId)) && !self.completing.contains(t.id) && !self.deleting.contains(t.id)
+                }
                 failures = 0
                 problem = nil
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    items = list.filter { !completing.contains($0.id) && !deleting.contains($0.id) }
+                    items = lists.now.filter(keep)
+                    upcoming = lists.upcoming.filter(keep)
                 }
                 loaded = true
             } catch {
@@ -329,7 +414,8 @@ final class TickTickTasks: ObservableObject {
     private func addOpenTodo(_ temp: TickTickTask, priority: Int, onFail: @escaping (String) -> Void) {
         var body: [String: Any] = ["title": temp.title]
         if let p = OpenTodo.serverPriority(priority) { body["priority"] = p }
-        if let project = addTarget.id { body["project_id"] = project }
+        if temp.projectId != "inbox" { body["project_id"] = temp.projectId }
+        if !temp.labels.isEmpty { body["labels"] = temp.labels }
         guard var req = OpenTodo.request("POST", "/tasks", body: body) else { unplace(temp); onFail(temp.title); return }
         // Safe to retry: the same key never makes a second task.
         req.setValue("dockyard-" + String(temp.id.dropFirst(4)), forHTTPHeaderField: "Idempotency-Key")
@@ -345,7 +431,8 @@ final class TickTickTasks: ObservableObject {
                 // Keep it first among the undated tasks until the next read puts it in OpenTodo's order.
                 if let created {
                     place(TickTickTask(id: created.id, projectId: created.projectId, title: created.title, due: created.due,
-                                       allDay: created.allDay, priority: created.priority, order: temp.order))
+                                       allDay: created.allDay, priority: created.priority, order: temp.order,
+                                       labels: created.labels.isEmpty ? temp.labels : created.labels))
                 } else { place(temp) }
                 lastFetch = Date().addingTimeInterval(-5 * 60 + 20)
             } else {
@@ -356,15 +443,33 @@ final class TickTickTasks: ObservableObject {
         }
     }
 
+    /// OpenTodo tasks for a later day, and undated ones, belong under Upcoming.
+    private func isUpcoming(_ task: TickTickTask) -> Bool {
+        guard OpenTodo.isOn else { return false }
+        guard let due = task.due else { return true }
+        return due >= Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
+    }
+
+    /// Puts a task in the list its date belongs to.
     private func place(_ task: TickTickTask) {
-        guard !items.contains(where: { $0.id == task.id }) else { return }
+        guard !items.contains(where: { $0.id == task.id }), !upcoming.contains(where: { $0.id == task.id }) else { return }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            items = TickTickTaskList.sorted(items + [task], now: Date())
+            if isUpcoming(task) {
+                let dated = (upcoming + [task]).filter { $0.due != nil }.sorted { $0.due! < $1.due! }
+                let undated = (upcoming + [task]).filter { $0.due == nil }
+                    .sorted { $0.priority != $1.priority ? $0.priority > $1.priority : $0.order < $1.order }
+                upcoming = dated + undated
+            } else {
+                items = TickTickTaskList.sorted(items + [task], now: Date())
+            }
         }
     }
 
     private func unplace(_ task: TickTickTask) {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { items.removeAll { $0.id == task.id } }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            items.removeAll { $0.id == task.id }
+            upcoming.removeAll { $0.id == task.id }
+        }
     }
 
     /// Made-up tasks for `--demo`.

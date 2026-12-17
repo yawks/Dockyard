@@ -17,12 +17,17 @@ struct TickTickTask: Identifiable, Equatable {
     let notes: String
     /// OpenTodo label ids (TickTick's tags are not shown).
     let labels: [String]
+    /// When it was completed, for a task done today (OpenTodo); nil while open.
+    var doneAt: Date? = nil
+    /// One occurrence of a repeating task (OpenTodo's record with `series_id`): it can't be
+    /// reopened from the card.
+    var isOccurrence = false
 
     init(id: String, projectId: String, title: String, due: Date?, allDay: Bool = false, priority: Int = 0, order: Int = 0,
-         notes: String = "", labels: [String] = []) {
+         notes: String = "", labels: [String] = [], doneAt: Date? = nil, isOccurrence: Bool = false) {
         self.id = id; self.projectId = projectId; self.title = title
         self.due = due; self.allDay = allDay; self.priority = priority; self.order = order; self.notes = notes
-        self.labels = labels
+        self.labels = labels; self.doneAt = doneAt; self.isOccurrence = isOccurrence
     }
 
     var overdue: Bool { due.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false }
